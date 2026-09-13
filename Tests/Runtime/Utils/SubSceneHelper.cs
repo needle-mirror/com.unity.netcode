@@ -117,6 +117,34 @@ namespace Unity.NetCode.Tests
             return subSceneComponent;
         }
 
+        /// <summary>
+        /// Create a subscene populated with the provided GameObjects added as scene placed objects.
+        /// </summary>
+        static public SubScene CreateSubSceneWithGameObjects(Scene parentScene, string scenePath, string subSceneName,
+            GameObject[] gameObjects)
+        {
+            var subScene = CreateSubScene($"{scenePath}/{subSceneName}.unity");
+            subScene.isSubScene = true;
+            SceneManager.SetActiveScene(parentScene);
+            foreach (var obj in gameObjects)
+                SceneManager.MoveGameObjectToScene(obj, subScene);
+
+            EditorSceneManager.MarkSceneDirty(subScene);
+            EditorSceneManager.SaveScene(subScene);
+            var subSceneGo = new GameObject("SubScene");
+            subSceneGo.SetActive(false);
+            var subSceneComponent = subSceneGo.AddComponent<SubScene>();
+            var subSceneAsset = AssetDatabase.LoadAssetAtPath<SceneAsset>(subScene.path);
+            subSceneComponent.AutoLoadScene = false;
+            subSceneComponent.SceneAsset = subSceneAsset;
+            subSceneGo.SetActive(true);
+            EditorSceneManager.MarkSceneDirty(parentScene);
+            EditorSceneManager.SaveScene(parentScene, parentScene.path);
+            EditorSceneManager.CloseScene(subScene, false);
+            AssetDatabase.Refresh();
+            return subSceneComponent;
+        }
+
         //Create a xz grid of object with 1 mt spacing starting from offset startOffset.
         static public SubScene CreateSubScene(Scene parentScene, string scenePath, string subSceneName, int numRows, int numCols, GameObject prefab,
             Vector3 startOffsets)
@@ -144,10 +172,6 @@ namespace Unity.NetCode.Tests
             AssetDatabase.Refresh();
             subSceneGo.SetActive(true);
             return subSceneComponent;
-        }
-
-        static public void AddSubSceneToParentScene(Scene parentScene, Scene subScene)
-        {
         }
 
         static public Scene CreateEmptyScene(string scenePath, string name)

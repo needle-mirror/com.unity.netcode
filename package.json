@@ -1,7 +1,7 @@
 {
   "name": "com.unity.netcode",
   "displayName": "Netcode for Entities",
-  "version": "1.14.2",
+  "version": "1.14.3",
   "unity": "2022.3",
   "unityRelease": "20f1",
   "description": "Unity's Data Oriented Technology Stack (DOTS) multiplayer netcode layer - a high level netcode system built on entities. This package provides a foundation for creating networked multiplayer applications within DOTS.",
@@ -11,15 +11,15 @@
     "com.unity.modules.animation": "1.0.0"
   },
   "_upm": {
-    "changelog": "### Fixed\n\n* A ghosted FixedList - that is cleared and later repopulated with the same data (e.g. during prediction rollback) - now replicates correctly.\n* A predicted ghost divergence caused by running at very high framerates with very low SimulationTickRate, which meant that the client to not even fully predict one tick ahead of the latest snapshot arrival, causing the snapshot to be applied on a partial tick, which in turn resulted in the prediction-history backup failing to write, so it would constantly be stale."
+    "changelog": "### Fixed\n\n* Fixed dragging the `Importance` field below its minimum of 1 (or `Max Send Rate` below 0) in the Ghost Authoring inspector triggering a re-bake pop-up even though the clamped value did not actually change.\n* Corrected display of buttons in Ghost Authoring inspector\n* Issue with a ghost prefab having multiple ghost prefab entity instances, like when it's baked into multiple loaded subscenes. When loading, unloading and reloading the subscenes the ghost collection prefab would point to a previously unloaded/deleted entity prefab. This now properly gets updated to an instance created from the reloaded subscenes."
   },
   "upmCi": {
-    "footprint": "a13847296a4676f5ccdf243ed13a021cf0d17495"
+    "footprint": "ebc256135e5cb4e6a15e54cf63089339e57f3e46"
   },
   "documentationUrl": "https://docs.unity3d.com/Packages/com.unity.netcode@1.14/manual/index.html",
   "repository": {
     "url": "https://github.cds.internal.unity3d.com/unity/dots.git",
     "type": "git",
-    "revision": "807542dde122e4c56bbbf12099412f6b543f1ceb"
+    "revision": "36d04ca921cb69f735382b911234b65836e64c05"
   }
 }

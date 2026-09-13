@@ -134,6 +134,31 @@ namespace Unity.NetCode
 <i>Use this to brute-force reduce the bandwidth consumption of your most impactful ghost types.</i>")]
         public byte MaxSendRate;
 
+        /// <summary>
+        /// Value-based hash of all serialized ghost settings edited via the authoring inspector.
+        /// Used to detect whether an inspector edit actually changed a setting (a clamped drag can leave
+        /// the value unchanged), so we only trigger a re-bake when something really changed.
+        /// </summary>
+        /// <returns>A hash of all serialized ghost settings.</returns>
+        public override int GetHashCode()
+        {
+            var hash = new HashCode();
+            hash.Add(HasOwner);
+            hash.Add(SupportAutoCommandTarget);
+            hash.Add(TrackInterpolationDelay);
+            hash.Add(GhostGroup);
+            hash.Add(UsePreSerialization);
+            hash.Add(UseSingleBaseline);
+            hash.Add(RollbackPredictedSpawnedGhostState);
+            hash.Add(RollbackPredictionOnStructuralChanges);
+            hash.Add(DefaultGhostMode);
+            hash.Add(SupportedGhostModes);
+            hash.Add(OptimizationMode);
+            hash.Add(Importance);
+            hash.Add(MaxSendRate);
+            return hash.ToHashCode();
+        }
+
 
 #if UNITY_EDITOR
         void OnValidate()

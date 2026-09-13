@@ -364,16 +364,27 @@ namespace Unity.NetCode
                 using var ghostPrefabEntities = m_DestroyedGhostPrefabQuery.ToEntityArray(Allocator.Temp);
                 using var trackedPrefabs = m_DestroyedGhostPrefabQuery.ToComponentDataArray<GhostPrefabTracking>(Allocator.Temp);
                 var pendingGhostPrefabAssignment = SystemAPI.GetSingletonRW<GhostCollection>().ValueRW.PendingGhostPrefabAssignment;
+
+                // First remove all invalid entries from the map, ensures we won't accidentally map to an invalid entity
+                // and fail to process it correctly (could be left stale or with a -1 index and skip the update logic)
+                for(int i=0;i<trackedPrefabs.Length;++i)
+                    RemoveGhostPrefabFromTracking(trackedPrefabs[i], ghostPrefabEntities[i]);
+
                 for(int i=0;i<trackedPrefabs.Length;++i)
                 {
                     var tracking = trackedPrefabs[i];
-                    RemoveGhostPrefabFromTracking(tracking, ghostPrefabEntities[i]);
-                    if (tracking.GhostType != default)
+                    if (tracking.GhostType != default && tracking.GhostCollectionPrefabIndex != -1)
                     {
                         //Need to remap this with other ghosts of the same types. How to find this fast enough?
                         if (m_GhostPrefabForGhostType.TryGetFirstValue(tracking.GhostType, out var newPrefabEntity, out var _))
                         {
                             ghostCollectionList.ElementAt(tracking.GhostCollectionPrefabIndex).GhostPrefab = newPrefabEntity;
+                            // Make sure the new prefab entity has the same index as the one being cleaned (could be uninitialized as -1)
+                            state.EntityManager.SetComponentData(newPrefabEntity, new GhostPrefabTracking
+                            {
+                                GhostCollectionPrefabIndex = tracking.GhostCollectionPrefabIndex,
+                                GhostType = tracking.GhostType
+                            });
                         }
                         else
                         {
@@ -436,6 +447,16 @@ namespace Unity.NetCode
                             GhostType = ghostType
                         });
                     }
+                    else
+                    {
+                        // This prefab will not be added to the ghost collection (type index already has valid prefab),
+                        // register the ghost type in the tracker so cleanup can happen properly when it's deleted
+                        state.EntityManager.SetComponentData(ghostPrefabEntities[i], new GhostPrefabTracking
+                        {
+                            GhostCollectionPrefabIndex = -1,
+                            GhostType = ghostType
+                        });
+                    }
                 }
             }
             else if(state.WorldUnmanaged.IsClient())
@@ -481,6 +502,16 @@ namespace Unity.NetCode
                             });
                             //remove the pending assignment
                             pendingAssigment.Remove(ghostType);
+                        }
+                        else
+                        {
+                            // Only set the ghost type on the tracking component. It will be needed in case the entity
+                            // is deleted/cleaned without ever being initialized to the ghost collection
+                            state.EntityManager.SetComponentData(ent, new GhostPrefabTracking()
+                            {
+                                GhostCollectionPrefabIndex = -1,
+                                GhostType = ghostType
+                            });
                         }
                     }
                     pendingAssigment[default] = 0;

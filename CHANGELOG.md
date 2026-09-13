@@ -2,6 +2,16 @@
 uid: changelog
 ---
 
+## [1.14.3] - 2026-09-13
+
+### Fixed
+
+* Fixed dragging the `Importance` field below its minimum of 1 (or `Max Send Rate` below 0) in the Ghost Authoring inspector triggering a re-bake pop-up even though the clamped value did not actually change.
+* Corrected display of buttons in Ghost Authoring inspector
+* Issue with a ghost prefab having multiple ghost prefab entity instances, like when it's baked into multiple loaded subscenes. When loading, unloading and reloading the subscenes the ghost collection prefab would point to a previously unloaded/deleted entity prefab. This now properly gets updated to an instance created from the reloaded subscenes.
+
+
+
 ## [1.14.2] - 2026-08-19
 
 ### Fixed

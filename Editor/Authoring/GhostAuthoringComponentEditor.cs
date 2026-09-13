@@ -47,6 +47,23 @@ namespace Unity.NetCode.Editor
         internal static Color brokenColorUIToolkitText = new Color(0.9f, 0.64f, 0.61f);
         private static readonly GUILayoutOption s_HelperWidth = GUILayout.Width(180);
 
+        static GUIStyle s_HelperBoxStyle;
+
+        /// <summary>
+        /// Box style for the inline Importance / MaxSendRate suggestion labels. The default box style renders black text
+        /// that is unreadable on the dark skin (after a domain reload / project restart), so we override the text colour
+        /// with the skin-aware label colour. The style is cached to avoid re-allocating it every OnGUI.
+        /// </summary>
+        static GUIStyle HelperBoxStyle
+        {
+            get
+            {
+                s_HelperBoxStyle ??= new GUIStyle(GUI.skin.box);
+                s_HelperBoxStyle.normal.textColor = EditorStyles.label.normal.textColor;
+                return s_HelperBoxStyle;
+            }
+        }
+
         /// <summary>Aligned with NetCode for GameObjects.</summary>
         public static Color netcodeColor => new Color(0.91f, 0.55f, 0.86f, 1f);
 
@@ -99,7 +116,7 @@ namespace Unity.NetCode.Editor
                 EditorGUILayout.PropertyField(Importance, importanceContent);
                 var editorImportanceSuggestion = ImportanceInlineTooltip(self.Importance);
                 importanceContent.text = editorImportanceSuggestion.Name;
-                GUILayout.Box(importanceContent, s_HelperWidth);
+                GUILayout.Box(importanceContent, HelperBoxStyle, s_HelperWidth);
                 EditorGUILayout.EndHorizontal();
             }
             // MaxSendRate:
@@ -113,7 +130,7 @@ namespace Unity.NetCode.Editor
                 var clientTickRate = globalConfig != null ? NetCodeClientAndServerSettings.instance.GlobalNetCodeConfig.ClientTickRate : NetworkTimeSystem.DefaultClientTickRate;
                 var sendInterval = tickRate.CalculateNetworkSendIntervalOfGhostInTicks(self.MaxSendRate);
                 var label = new GUIContent(SendRateInlineTooltip(), MaxSendRate.tooltip);
-                GUILayout.Box(label, s_HelperWidth);
+                GUILayout.Box(label, HelperBoxStyle, s_HelperWidth);
 
                 string SendRateInlineTooltip() =>
                     (sendInterval, hasMaxSendRate) switch
@@ -199,11 +216,27 @@ namespace Unity.NetCode.Editor
                 EditorGUILayout.PropertyField(RollbackPredictionOnStructuralChanges);
             }
 
-            if (serializedObject.ApplyModifiedProperties())
+            // Only re-bake when a setting's value actually changed (as it could be clamped).
+            var targets = serializedObject.targetObjects;
+            Span<int> settingsHashBefore = serializedObject.hasModifiedProperties ? stackalloc int[targets.Length] : default;
+            if (settingsHashBefore != null)
             {
-                GhostAuthoringInspectionComponent.forceBake = true;
-                var allComponentOverridesForGhost = GhostAuthoringInspectionComponent.CollectAllComponentOverridesInInspectionComponents(self, false);
-                GhostComponentAnalytics.BufferConfigurationData(self, allComponentOverridesForGhost.Count);
+                for (var i = 0; i < targets.Length; i++)
+                    settingsHashBefore[i] = ((TGhostSetting)targets[i]).GetHashCode();
+            }
+
+            if (serializedObject.ApplyModifiedProperties() && settingsHashBefore != null)
+            {
+                for (var i = 0; i < targets.Length; i++)
+                {
+                    var changedSelf = (TGhostSetting)targets[i];
+                    if (changedSelf.GetHashCode() == settingsHashBefore[i])
+                        continue;
+
+                    GhostAuthoringInspectionComponent.forceBake = true;
+                    var allComponentOverridesForGhost = GhostAuthoringInspectionComponent.CollectAllComponentOverridesInInspectionComponents(changedSelf, false);
+                    GhostComponentAnalytics.BufferConfigurationData(changedSelf, allComponentOverridesForGhost.Count);
+                }
             }
 
             if (isViewingPrefab && !go.GetComponent<GhostAuthoringInspectionComponent>())
