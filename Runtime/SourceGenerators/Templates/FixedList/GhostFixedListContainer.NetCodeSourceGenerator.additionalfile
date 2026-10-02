@@ -19,7 +19,14 @@ namespace __GHOST_NAMESPACE__
         __GHOST_ELEMENT_TYPENAME__ __GHOST_ELEMENT_FIELD_NAME__;
         #endregion
 
+        // C# 11+ ref safety rules need UnscopedRef to return a span over this
+#if NET7_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+#endif
         public Span<__GHOST_ELEMENT_TYPENAME__> ToSpan() => FixedArraySerializationUtils.ToSpan<__GHOST_FIXEDLIST_NAME__,__GHOST_ELEMENT_TYPENAME__>(ref this, Capacity);
+#if NET7_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.UnscopedRef]
+#endif
         public ReadOnlySpan<__GHOST_ELEMENT_TYPENAME__> ToReadOnlySpan() => FixedArraySerializationUtils.ToReadOnlySpan<__GHOST_FIXEDLIST_NAME__, __GHOST_ELEMENT_TYPENAME__>(ref this, Capacity);
     }
 }

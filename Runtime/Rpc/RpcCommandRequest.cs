@@ -26,7 +26,6 @@ namespace Unity.Netcode
     public struct ReceiveRpcCommandRequestComponent : IComponentData
     {}
 
-    // TODO-now rename this? Refactor this for RPCs?
     /// <summary>
     /// Specifies which targets an RPC should be broadcast to.
     /// </summary>

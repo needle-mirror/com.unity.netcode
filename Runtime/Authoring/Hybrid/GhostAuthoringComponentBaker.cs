@@ -1,7 +1,7 @@
 using System;
 using Unity.Entities;
 using UnityEngine;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Collections;
 using Unity.Jobs;
 using Unity.Netcode.Hybrid;
@@ -168,7 +168,7 @@ namespace Unity.Netcode
     [UpdateInGroup(typeof(PostBakingSystemGroup))]
     [WorldSystemFilter(WorldSystemFilterFlags.BakingSystem)]
     [AlwaysSynchronizeSystem]
-    [BakingVersion("nwalker", 2)]
+    [BakingVersion("nwalker", 4)]
     partial class GhostAuthoringBakingSystem : SystemBase
     {
         EntityQuery m_NoLongerBakedRootEntities;

@@ -74,7 +74,7 @@ namespace Unity.Netcode.Generators
             var isEnableableComponent = Roslyn.Extensions.ImplementsInterface(symbol, "Unity.Entities.IEnableableComponent");
             var hasGhostEnabledBitAttribute = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "GhostEnabledBitAttribute") != null;
             var fullTypeName = Roslyn.Extensions.GetFullTypeName(symbol);
-            var isRemote = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "RemoteAttribute") != null || Roslyn.Extensions.ImplementsInterface(symbol, "Unity.Netcode.IRemote");
+            var isGameObjectRPC = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "CustomMessageAttribute") != null || Roslyn.Extensions.ImplementsInterface(symbol, "Unity.Netcode.ICustomMessage");
 
             if (hasGhostEnabledBitAttribute && !isEnableableComponent)
             {
@@ -101,8 +101,8 @@ namespace Unity.Netcode.Generators
                 ShouldSerializeEnabledBit = isEnableableComponent && hasGhostEnabledBitAttribute,
                 HasDontSupportPrefabOverridesAttribute = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "DontSupportPrefabOverridesAttribute") != null,
                 IsTestVariant = false,
-                IsRemote = isRemote,
-                IsAutoInvokeRemote = false,
+                IsGameObjectRPC = isGameObjectRPC,
+                IsAutoInvokeRPC = false,
                 IsGhostBehaviourMethod = false,
             };
             //Mask out inherited attributes that does not apply. SubType is also never inherited, buffer fields are never interpolated
@@ -135,16 +135,16 @@ namespace Unity.Netcode.Generators
                 }
             }
 
-            //need info on handle member if we are a remote
-            if ( isRemote )
+            //need info on handle member if we are a GameObject RPC
+            if ( isGameObjectRPC )
             {
-                using (new Profiler.Auto("RemoteParseMethods"))
+                using (new Profiler.Auto("GameObjectRPCParseMethods"))
                 {
                     foreach (var method in members.OfType<IMethodSymbol>())
                     {
                         if ( method.Name == "Handle" )
                         {
-                            typeInfo.IsAutoInvokeRemote = true;
+                            typeInfo.IsAutoInvokeRPC = true;
                             // TODO: We need to make sure the Handle method has the correct access parameters puiblic or internal should be fine and not take any arguments
                             break;
                         }
@@ -345,34 +345,34 @@ namespace Unity.Netcode.Generators
         /// Takes a method sysmbol and extracts it out to reptesent a type this allows us to construct types from methods
         /// </summary>
         /// <returns></returns>
-        public TypeInformation BuildRemoteMethodTypeInformation(CodeGenerator.Context codeGenContext, IMethodSymbol symbol, GhostComponentAttribute ghostAttribute, GhostField ghostFieldOverride = null)
+        public TypeInformation BuildRPCMethodTypeInformation(CodeGenerator.Context codeGenContext, IMethodSymbol symbol, GhostComponentAttribute ghostAttribute, GhostField ghostFieldOverride = null)
         {
             m_context.CancellationToken.ThrowIfCancellationRequested();
             m_Reporter.LogDebug($"Building method type info for {symbol} ");
 
             var ns = Roslyn.Extensions.GetFullyQualifiedNamespace(symbol);
-            var generatedName = NameUtils.GetRemoteGeneratedTypeName(symbol.ContainingType, symbol); // generated backing remote RPC component type
+            var generatedName = NameUtils.GetRPCGeneratedTypeName(symbol.ContainingType, symbol); // generated backing GameObject RPC component type
             var fullTypeName = string.IsNullOrEmpty(ns) ? generatedName : string.Concat(ns, ".", generatedName);
-            var isRemote = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "RemoteAttribute") != null;
-            var isGhostBehaviourMethod = Roslyn.Extensions.InheritsFromBase(symbol.ContainingType, RemotesCodeGen.GetGhostBehaviourFullTypeName());
+            var isGameObjectRpc = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "RPCAttribute") != null;
+            var isGhostBehaviourMethod = Roslyn.Extensions.InheritsFromBase(symbol.ContainingType, RPCCodeGen.GetGhostBehaviourFullTypeName());
 
             // Perform validity checks
-            if (isRemote)
+            if (isGameObjectRpc)
             {
                 if (!symbol.ReturnsVoid)
                 {
                     var diagnostic = new DiagnosticReporter(codeGenContext.executionContext);
-                    diagnostic.LogError("Remote methods must return void.", symbol.Locations[0]);
+                    diagnostic.LogError("RPC methods must return void.", symbol.Locations[0]);
                 }
 
-                foreach( var arg in Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "RemoteAttribute").ConstructorArguments )
+                foreach( var arg in Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "RPCAttribute").ConstructorArguments )
                 {
-                    if (Roslyn.Extensions.GetFullTypeName(arg.Type) == "Unity.Netcode.Directionality")
+                    if (Roslyn.Extensions.GetFullTypeName(arg.Type) == "Unity.Netcode.SendDirection")
                     {
                         if ((int)arg.Value == 0)
                         {
                             var diagnostic = new DiagnosticReporter(codeGenContext.executionContext);
-                            diagnostic.LogError("Remote methods must specify a directionality, Undefined is not allowed.", symbol.Locations[0]);
+                            diagnostic.LogError("RPC methods must specify a SendDirection, Undefined is not allowed.", symbol.Locations[0]);
                         }
                     }
                 }
@@ -398,8 +398,8 @@ namespace Unity.Netcode.Generators
                 ShouldSerializeEnabledBit = false,
                 HasDontSupportPrefabOverridesAttribute = Roslyn.Extensions.GetAttribute(symbol, "Unity.Netcode", "DontSupportPrefabOverridesAttribute") != null,
                 IsTestVariant = false,
-                IsRemote = isRemote,
-                IsAutoInvokeRemote = true, // this is depoending on usage, I think we can just make it true since the RPC generator won't care
+                IsGameObjectRPC = isGameObjectRpc,
+                IsAutoInvokeRPC = true, // this is depoending on usage, I think we can just make it true since the RPC generator won't care
                 IsGhostBehaviourMethod = isGhostBehaviourMethod
             };
             //Mask out inherited attributes that does not apply. SubType is also never inherited, buffer fields are never interpolated
@@ -420,7 +420,7 @@ namespace Unity.Netcode.Generators
                 }
 
                 // so we want to inject the ghost id here, this is the simplest way to get it into the RPC generator
-                // it does mean we need to handle it as a special case in the remote generator but thats OK
+                // it does mean we need to handle it as a special case in the GameObject RPC generator but thats OK
                 if ( isGhostBehaviourMethod )
                 {
                     var targetGhostTypeInfo = new TypeInformation
@@ -428,7 +428,7 @@ namespace Unity.Netcode.Generators
                         Kind = GenTypeKind.Primitive,
                         TypeFullName = "System.Int32",
                         Namespace = "System",
-                        FieldName = RemotesCodeGen.GetTargetGhostIdMemberName(),
+                        FieldName = RPCCodeGen.GetTargetGhostIdMemberName(),
                         UnderlyingTypeName = "",
                         FieldTypeName = "int",
                         Attribute = TypeAttribute.Empty(),
@@ -447,7 +447,7 @@ namespace Unity.Netcode.Generators
                         Kind = GenTypeKind.Primitive,
                         TypeFullName = "System.UInt32",
                         Namespace = "System",
-                        FieldName = RemotesCodeGen.GetTargetSpawnTickMemberName(),
+                        FieldName = RPCCodeGen.GetTargetSpawnTickMemberName(),
                         UnderlyingTypeName = "",
                         FieldTypeName = "uint",
                         Attribute = TypeAttribute.Empty(),

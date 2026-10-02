@@ -20,6 +20,7 @@ namespace Unity.Netcode.Tests
     internal partial class OnDemandLoadTestSystem : SystemBase
     {
         public bool IsLoading = false;
+        public bool DidRun = false;
         protected override void OnUpdate()
         {
             var collectionEntity = SystemAPI.GetSingletonEntity<GhostCollection>();
@@ -33,6 +34,7 @@ namespace Unity.Netcode.Tests
                 {
                     ghost.Loading = GhostCollectionPrefab.LoadingState.LoadingActive;
                     ghostCollection[i] = ghost;
+                    DidRun = true;
                 }
             }
         }
@@ -45,6 +47,9 @@ namespace Unity.Netcode.Tests
             using (var testWorld = new NetCodeTestWorld())
             {
                 testWorld.Bootstrap(true, typeof(OnDemandLoadTestSystem));
+
+                NetcodeConfig.Global = ScriptableObject.CreateInstance<NetcodeConfig>();
+                NetcodeConfig.Global.GhostPrefabLoadingTimeout = 0;
 
                 var ghostGameObject = new GameObject();
                 ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new GhostCollectionStreamingConverter();
@@ -85,6 +90,8 @@ namespace Unity.Netcode.Tests
                 Assert.AreEqual(8, ghostCount.GhostCountOnServer);
                 Assert.AreEqual(8, ghostCount.GhostCountReceivedOnClient);
                 Assert.AreEqual(8, ghostCount.GhostCountInstantiatedOnClient);
+
+                Assert.IsTrue(onDemandSystem.DidRun);
             }
         }
         [Test]
@@ -93,6 +100,9 @@ namespace Unity.Netcode.Tests
             using (var testWorld = new NetCodeTestWorld())
             {
                 testWorld.Bootstrap(true, typeof(OnDemandLoadTestSystem));
+
+                NetcodeConfig.Global = ScriptableObject.CreateInstance<NetcodeConfig>();
+                NetcodeConfig.Global.GhostPrefabLoadingTimeout = 0;
 
                 var ghostGameObject = new GameObject();
                 ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new GhostCollectionStreamingConverter();

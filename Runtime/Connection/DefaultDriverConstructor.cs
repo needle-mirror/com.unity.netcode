@@ -1,6 +1,6 @@
 using System;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Networking.Transport;
@@ -128,7 +128,7 @@ namespace Unity.Netcode
         /// <typeparam name="T">the <see cref="INetworkInterface"/> type ot use</typeparam>
         /// <param name="netIf">the instance of a <see cref="INetworkInterface"/> to use to create the driver</param>
         /// <returns>A new <see cref="NetworkDriverStore.NetworkDriverInstance"/></returns>
-        public static NetworkDriverStore.NetworkDriverInstance CreateClientNetworkDriver<T>(T netIf) where T : unmanaged, INetworkInterface
+        public static NetworkDriverStore.NetworkDriverInstance CreateClientNetworkDriver<T>(T netIf) where T : INetworkInterface
         {
             return CreateClientNetworkDriver(netIf, GetNetworkClientSettings());
         }
@@ -142,7 +142,7 @@ namespace Unity.Netcode
         /// <param name="netIf">the instance of a <see cref="INetworkInterface"/> to use to create the driver</param>
         /// <param name="settings">A list of the parameters that describe the network configuration.</param>
         /// <returns>A new <see cref="NetworkDriverStore.NetworkDriverInstance"/></returns>
-        public static NetworkDriverStore.NetworkDriverInstance CreateClientNetworkDriver<T>(T netIf, NetworkSettings settings) where T : unmanaged, INetworkInterface
+        public static NetworkDriverStore.NetworkDriverInstance CreateClientNetworkDriver<T>(T netIf, NetworkSettings settings) where T : INetworkInterface
         {
             var driverInstance = new NetworkDriverStore.NetworkDriverInstance();
 #if UNITY_EDITOR || NETCODE_DEBUG
@@ -162,7 +162,7 @@ namespace Unity.Netcode
 
         /// <inheritdoc cref="CreateServerNetworkDriver{T}(T)"/>
         //[Obsolete("Removed playerCount (RemovedAfter 2.0). (UnityUpgradable) -> CreateServerNetworkDriver<T>(*)", false)]
-        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf, int playerCount = 0) where T : unmanaged, INetworkInterface
+        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf, int playerCount = 0) where T : INetworkInterface
         {
             return CreateServerNetworkDriver(netIf);
         }
@@ -174,7 +174,7 @@ namespace Unity.Netcode
         /// <typeparam name="T">the <see cref="INetworkInterface"/> type ot use</typeparam>
         /// <param name="netIf">the instance of a <see cref="INetworkInterface"/> to use to create the driver</param>
         /// <returns>A new <see cref="NetworkDriverStore.NetworkDriverInstance"/></returns>
-        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf) where T : unmanaged, INetworkInterface
+        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf) where T : INetworkInterface
         {
             return CreateServerNetworkDriver(netIf, GetNetworkServerSettings());
         }
@@ -187,7 +187,7 @@ namespace Unity.Netcode
         /// <param name="netIf">the instance of a <see cref="INetworkInterface"/> to use to create the driver</param>
         /// <param name="settings">A list of the parameters that describe the network configuration.</param>
         /// <returns>A new <see cref="NetworkDriverStore.NetworkDriverInstance"/></returns>
-        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf, NetworkSettings settings) where T : unmanaged, INetworkInterface
+        public static NetworkDriverStore.NetworkDriverInstance CreateServerNetworkDriver<T>(T netIf, NetworkSettings settings) where T : INetworkInterface
         {
             var driverInstance = new NetworkDriverStore.NetworkDriverInstance
             {
@@ -605,7 +605,7 @@ namespace Unity.Netcode
     }
 
     /// <summary>
-    /// The default NetCode driver constructor, initialise the server world to use multiple <see cref="INetworkInterface"/> and the client world using
+    /// The default Netcode driver constructor, initialise the server world to use multiple <see cref="INetworkInterface"/> and the client world using
     /// a single <see cref="INetworkInterface"/>, depending on the current <see cref="ClientServerBootstrap.RequestedPlayType"/> and current platform.
     /// In particular:
     /// - On the server: both <see cref="IPCNetworkInterface"/> and <see cref="UDPNetworkInterface"/> NetworkDriver in the editor and only

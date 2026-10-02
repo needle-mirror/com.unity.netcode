@@ -1,3 +1,4 @@
+using System;
 using NUnit.Framework;
 using Unity.Entities;
 using Unity.Netcode;
@@ -11,29 +12,43 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
     class TracingViewFiltersTests
     {
         DiffInfo m_DiffInfo;
+        string m_SettingsBackup;
 
         [SetUp]
         public void SetUp()
         {
             TypeManager.Initialize();
             m_DiffInfo = default;
+            // Target visibility lives in the store; start from an empty selection and keep the user's.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
+            // GhostInstance is only shown in the views while selected.
+            TracingTargetStore.SetSelected(typeof(GhostInstance), true);
         }
 
         [TearDown]
         public void TearDown()
         {
             m_DiffInfo.Dispose();
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
-        [Test(Description = "TracingTargetNames must resolve type indices to Type.FullName — the names the " +
-                            "filter rows key on — or hiding a target silently no-ops.")]
-        public void TargetNames_UseTheProcessedDataDerivation()
+        // Hiding goes through the store, which only knows selected (or recorded) targets.
+        static void Hide(Type type, bool hidden)
+        {
+            TracingTargetStore.SetSelected(type, true);
+            TracingTargetStore.SetHidden(TracingTargetId.Of(type), hidden);
+        }
+
+        [Test(Description = "TracingTargetId must resolve type indices to the identity the selection uses, or " +
+                            "hiding a target silently no-ops.")]
+        public void TargetIds_FromTypeIndices_MatchTheSelectionIdentity()
         {
             var system = TypeManager.GetSystemTypeIndex<GhostSendSystem>();
-            Assert.AreEqual(typeof(GhostSendSystem).FullName, TracingTargetNames.System(system));
+            Assert.AreEqual(TracingTargetId.Of(typeof(GhostSendSystem)), TracingTargetId.Of(system));
 
             var component = TypeManager.GetTypeIndex<GhostInstance>();
-            Assert.AreEqual(typeof(GhostInstance).FullName, TracingTargetNames.Component(component));
+            Assert.AreEqual(TracingTargetId.Of(typeof(GhostInstance)), TracingTargetId.Of(component));
         }
 
         static DiffAggregate MakeAggregate(bool valueChanged = false)
@@ -58,19 +73,20 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True, "precondition: visible with nothing hidden");
 
-            filters.HiddenSystems.Add(typeof(PresentationSystemGroup).FullName);
+            Hide(typeof(PresentationSystemGroup), true);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True, "hiding an unrelated system changes nothing");
 
-            filters.HiddenSystems.Add(typeof(SimulationSystemGroup).FullName);
+            Hide(typeof(SimulationSystemGroup), true);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False, "hiding the causing system hides the diff");
 
-            filters.HiddenSystems.Clear();
-            filters.HiddenComponents.Add(typeof(GhostInstance).FullName);
+            Hide(typeof(PresentationSystemGroup), false);
+            Hide(typeof(SimulationSystemGroup), false);
+            Hide(typeof(GhostInstance), true);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False, "hiding the causing component hides the diff");
 
             // DeltaTime aggregates carry no system/component, so target hiding can't touch them.
             m_DiffInfo.AddDiff(DiffInfo.DiffReasons.DeltaTime);
-            filters.HiddenSystems.Add(typeof(SimulationSystemGroup).FullName);
+            Hide(typeof(SimulationSystemGroup), true);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True, "untargeted aggregates are unaffected by target hiding");
 
             // The changed-values filter can't erase them either.
@@ -96,18 +112,82 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             // Nothing visible: the changed entry is target-hidden, the other has no value change.
             var filters = new TracingViewFilters { ChangedValuesOnly = true };
-            filters.HiddenSystems.Add(typeof(SimulationSystemGroup).FullName);
+            Hide(typeof(SimulationSystemGroup), true);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False);
 
             // Unhide the system: the value-changed entry passes again.
-            filters.HiddenSystems.Clear();
+            Hide(typeof(SimulationSystemGroup), false);
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True);
 
             // One entry target-hidden, the other reason-filtered: nothing visible.
             filters.ChangedValuesOnly = false;
-            filters.HiddenSystems.Add(typeof(SimulationSystemGroup).FullName);
+            Hide(typeof(SimulationSystemGroup), true);
             filters.EnabledDiffReasons = DiffInfo.AllDiffReasons & ~DiffInfo.DiffReasons.MissingSystem;
             Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False);
+        }
+
+        [Test(Description = "Deselected tick-scope tags act as tick filters: an aggregate stamped with one " +
+                            "never passes, so the whole tick reports no diff, while aggregates from other " +
+                            "ticks in the same roll-up stay visible.")]
+        public void DeselectedTickScopeTags_MuteTheWholeTick()
+        {
+            // A ComponentData aggregate stamped PartialTick (as TickData.ProcessDiff stamps every aggregate
+            // of a partial tick) plus the tick's own untargeted PartialTick aggregate.
+            var stamped = MakeAggregate();
+            stamped.Reasons |= DiffInfo.DiffReasons.PartialTick;
+            m_DiffInfo.AddDiff(stamped);
+            m_DiffInfo.AddDiff(DiffInfo.DiffReasons.PartialTick);
+            var filters = MakeFilters();
+
+            Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True, "everything selected: the tick reports its diffs");
+
+            filters.EnabledDiffReasons = DiffInfo.AllDiffReasons & ~DiffInfo.DiffReasons.PartialTick;
+            Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False,
+                "deselecting a tick-scope tag mutes the tick's other diffs too");
+
+            // A frame roll-up mixing a muted tick with a clean full tick keeps reporting the full tick's diff.
+            m_DiffInfo.AddDiff(MakeAggregate());
+            Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True,
+                "aggregates from ticks without the deselected tick-scope tag stay visible");
+        }
+
+        [Test(Description = "On a targeted aggregate a tick-scope bit is only context stamped by " +
+                            "TagAggregates: it vetoes when deselected but never counts as the positive " +
+                            "match — that role belongs to the tick's own untargeted aggregate.")]
+        public void SelectedTickScopeTags_DoNotKeepTargetedAggregatesVisible()
+        {
+            var stamped = MakeAggregate();
+            stamped.Reasons |= DiffInfo.DiffReasons.PartialTick;
+            m_DiffInfo.AddDiff(stamped);
+            var filters = MakeFilters();
+
+            filters.EnabledDiffReasons = DiffInfo.AllDiffReasons & ~DiffInfo.DiffReasons.ComponentData;
+            Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.False,
+                "deselecting the diff's own tag hides it; the stamped PartialTick context is not a match");
+
+            m_DiffInfo.AddDiff(DiffInfo.DiffReasons.PartialTick);
+            Assert.That(filters.HasVisibleDiff(m_DiffInfo), Is.True,
+                "the tick's untargeted aggregate is what highlights for the selected tick-scope tag");
+        }
+
+        [Test]
+        public void IsTickMuted_FollowsTheTickScopeSelection()
+        {
+            var filters = MakeFilters();
+            Assert.That(filters.IsTickMuted(DiffInfo.DiffReasons.PartialTick), Is.False, "selected tags mute nothing");
+            Assert.That(filters.EffectiveEnabledReasons(DiffInfo.DiffReasons.PartialTick),
+                Is.EqualTo(DiffInfo.AllDiffReasons));
+
+            filters.EnabledDiffReasons = DiffInfo.AllDiffReasons & ~DiffInfo.DiffReasons.BatchedTick;
+            Assert.That(filters.IsTickMuted(DiffInfo.DiffReasons.PartialTick), Is.False);
+            Assert.That(filters.IsTickMuted(DiffInfo.DiffReasons.BatchedTick | DiffInfo.DiffReasons.PartialTick),
+                Is.True, "any deselected tick-scope tag carried by the tick mutes it");
+            Assert.That(filters.EffectiveEnabledReasons(DiffInfo.DiffReasons.BatchedTick),
+                Is.EqualTo(DiffInfo.DiffReasons.Undefined), "a muted tick highlights nothing");
+
+            // Deselecting a highlighted tag never mutes a tick.
+            filters.EnabledDiffReasons = DiffInfo.AllDiffReasons & ~DiffInfo.DiffReasons.ComponentData;
+            Assert.That(filters.IsTickMuted(DiffInfo.DiffReasons.PartialTick), Is.False);
         }
 
         [Test(Description = "The fuzzy threshold filters ComponentData by stored amount, no reprocessing: 0 " +

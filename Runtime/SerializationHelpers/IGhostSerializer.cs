@@ -154,7 +154,7 @@ namespace Unity.Netcode
     /// <typeparam name="TSnapshot">The snapshot struct type that will contains the component data.</typeparam>
     /// <typeparam name="TComponent">The component type that this interface serialize.</typeparam>
     [RequireImplementors]
-    [Obsolete("The IGhostSerializer<TComponent, TSnapshot> has been deprecated. Please use the IGhostComponentSerializer instead", true)]
+    [Obsolete("The IGhostSerializer<TComponent, TSnapshot> has been deprecated. Please use the non-generic IGhostSerializer instead", true)]
     public interface IGhostSerializer<TComponent, TSnapshot>
         where TSnapshot: unmanaged
         where TComponent: unmanaged

@@ -19,15 +19,48 @@ namespace Unity.Netcode.Editor.Tracing.UI
     /// </summary>
     internal class SceneVisualizationView : DataObserverView
     {
-        internal static Color PredictedColor = new Color(1f, 165f / 255f, 0f);
-        internal static Color AuthorityColor = new Color(178f/255f, 178f/255f, 178f/255f);
-        internal static Color DiffLineColor = new Color(1f, 36f / 255f, 0f);
-        internal static bool IsEnabled = true;
+        internal static Color PredictedColor
+        {
+            get => TracingToolUserSettings.instance.SceneVisPredictedColor;
+            set => TracingToolUserSettings.instance.SceneVisPredictedColor = value;
+        }
+
+        internal static Color AuthorityColor
+        {
+            get => TracingToolUserSettings.instance.SceneVisAuthorityColor;
+            set => TracingToolUserSettings.instance.SceneVisAuthorityColor = value;
+        }
+
+        internal static Color DiffLineColor
+        {
+            get => TracingToolUserSettings.instance.SceneVisDifferenceColor;
+            set => TracingToolUserSettings.instance.SceneVisDifferenceColor = value;
+        }
+
+        internal static bool IsEnabled
+        {
+            get => TracingToolUserSettings.instance.SceneVisEnabled;
+            set => TracingToolUserSettings.instance.SceneVisEnabled = value;
+        }
 
         // Per-category visibility, toggled from the Scene View overlay. Gated under IsEnabled.
-        internal static bool ShowPredicted = true;
-        internal static bool ShowAuthority = true;
-        internal static bool ShowDifference = true;
+        internal static bool ShowPredicted
+        {
+            get => TracingToolUserSettings.instance.SceneVisShowPredicted;
+            set => TracingToolUserSettings.instance.SceneVisShowPredicted = value;
+        }
+
+        internal static bool ShowAuthority
+        {
+            get => TracingToolUserSettings.instance.SceneVisShowAuthority;
+            set => TracingToolUserSettings.instance.SceneVisShowAuthority = value;
+        }
+
+        internal static bool ShowDifference
+        {
+            get => TracingToolUserSettings.instance.SceneVisShowDifference;
+            set => TracingToolUserSettings.instance.SceneVisShowDifference = value;
+        }
 
         const float k_AxisLengthFactor = 0.5f;
         const int k_PlaybackStepMs = 100;

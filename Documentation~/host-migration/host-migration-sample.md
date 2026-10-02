@@ -9,6 +9,16 @@ For more general information about host migration in Netcode for Entities, refer
 * The Asteroids sample project requires Unity 6 (at least 6.0.23f1), because it uses new features in both the [Dedicated Server](https://docs.unity3d.com/Packages/com.unity.dedicated-server@latest?subfolder=/manual/index.html) and [Multiplayer Play Mode](https://docs-multiplayer.unity3d.com/mppm/current/about/) packages. The host migration API itself, however, works in Unity 2022.3 like the Netcode for Entities package itself does.
 * This sample project needs to be linked to a project in the Unity Cloud Dashboard. It needs to be configured to use [Player Authentication](https://docs.unity.com/ugs/en-us/manual/authentication/manual/get-started), [Relay](https://docs.unity.com/ugs/en-us/manual/relay/manual/get-started), and [Lobby](https://docs.unity.com/ugs/en-us/manual/lobby/manual/get-started) services.
 
+## Start the sample from the front-end scene
+
+You must start this sample from the `Frontend` scene, as described in the [sample steps](#sample-steps). The project's bootstrap, `FrontendBootstrap`, checks which scene is active. When the active scene is `Frontend`, the bootstrap sets `ClientServerBootstrap.AutoConnectPort` to `0` to disable auto connect and creates only a local world. The client and server worlds are then created after you choose a role in the menu. Host migration depends on this, because a session that supports migration has a single host that the other players connect to through Relay. For more information, refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
+
+If you enter Play mode in a gameplay scene directly, the same bootstrap leaves auto connect enabled and the sample logs the following error:
+
+```text
+Host migration sample can't run via auto connect (play scene directly) but must be loaded via the frontend
+```
+
 ## Sample steps
 
 1. Create a new Unity project and link it to a project ID as described in the [requirements](#requirements).

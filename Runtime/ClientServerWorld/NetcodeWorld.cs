@@ -1,12 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Collections;
 using Unity.Entities;
 using Unity.Netcode.NetcodeTime;
 using Unity.Networking.Transport;
-using UnityEngine;
 using Debug = UnityEngine.Debug;
 
 namespace Unity.Netcode
@@ -15,7 +14,7 @@ namespace Unity.Netcode
     /// <summary>
     /// Provides various utility APIs for the current world. Most of these should have an ECS counter part, this class simply provides direct access
     /// to those various components.
-    /// Provides shortcuts to its current <see cref="P:Unity.NetCode.Connection" /> if online, its various singletons, etc.
+    /// Provides shortcuts to its current <see cref="Connection" /> if online, its various singletons, etc.
     /// </summary>
     // Design note: The goal is to store as little state as possible here. That state should be stored ECS side in most cases.
     [DebuggerDisplay("{GetDebugName(this)}")]
@@ -95,6 +94,8 @@ namespace Unity.Netcode
         EntityQuery m_NetDebugQuery;
         EntityQuery m_LocalConnectionQuery;
         EntityQuery m_NetworkIdAllocationDataQuery;
+        EntityQuery m_ClientTickRateQuery;
+        EntityQuery m_ClientServerTickRateQuery;
 
         internal ref NetworkStreamDriver Driver => ref m_NetworkStreamDriverQuery.GetSingletonRW<NetworkStreamDriver>().ValueRW;
         internal ref NetDebug NetDebug => ref m_NetDebugQuery.GetSingletonRW<NetDebug>().ValueRW;
@@ -139,6 +140,8 @@ namespace Unity.Netcode
             m_NetDebugQuery = this.EntityManager.CreateEntityQuery(typeof(NetDebug));
             m_LocalConnectionQuery = this.EntityManager.CreateEntityQuery(typeof(LocalConnection));
             m_NetworkIdAllocationDataQuery = this.EntityManager.CreateEntityQuery(typeof(NetworkIDAllocationData));
+            m_ClientTickRateQuery = this.EntityManager.CreateEntityQuery(typeof(ClientTickRate));
+            m_ClientServerTickRateQuery = this.EntityManager.CreateEntityQuery(typeof(ClientServerTickRate));
 
             // sub-manager code (like relevancy or server rewind or prediction switcher) should be initialized here
             if (!this.IsServer())
@@ -188,6 +191,45 @@ namespace Unity.Netcode
         internal
 #endif
             NetworkTime NetworkTime => m_Initialized ? m_NetworkTimeSingletonQuery.GetSingleton<NetworkTime>() : default;
+        
+        /// <inheritdoc cref="Unity.Netcode.ClientTickRate"/>
+#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
+        public
+#else
+        internal
+#endif
+            ClientTickRate ClientTickRate
+        {
+            get
+            {
+                if (!m_Initialized || !m_ClientTickRateQuery.TryGetSingleton<ClientTickRate>(out var clientTickRate))
+                {
+                    return NetcodeConfig.Global.ClientTickRate;
+                }
+
+                return clientTickRate;
+            }
+        }
+        
+        /// <inheritdoc cref="Unity.Netcode.ClientServerTickRate" path="/summary"/>
+#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
+        public
+#else
+        internal
+#endif
+            ClientServerTickRate ClientServerTickRate
+        {
+            get
+            {
+                if (!m_Initialized || !m_ClientServerTickRateQuery.TryGetSingleton<ClientServerTickRate>(out var clientServerTickRate))
+                {
+                    return NetcodeConfig.Global.ClientServerTickRate;
+                }
+
+                return clientServerTickRate;
+            }
+        }
+        
 #if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
         public
 #else

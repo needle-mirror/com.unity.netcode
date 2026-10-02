@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Text.RegularExpressions;
-using Unity.Entities;
 using Unity.Netcode.Tracing;
 using UnityEditor;
 using UnityEditor.Compilation;
@@ -88,73 +87,6 @@ namespace Unity.Netcode.Editor.Tracing.UI
             UnityEngine.Debug.LogWarning($"Could not find the script file containing type: {systemType.FullName}");
         }
 
-        // Best-effort jump to a ghost's authoring source: there's no public Baker<T> lookup, so resolve the
-        // prefab and open one of its authoring MonoBehaviour scripts (preferring user code over framework).
-        internal static void OpenGhostAuthoringScriptInIde(string ghostName)
-        {
-            if (string.IsNullOrEmpty(ghostName))
-            {
-                UnityEngine.Debug.LogWarning("Could not open ghost authoring script: ghost name is empty.");
-                return;
-            }
-
-            var prefab = FindGhostPrefab(ghostName);
-            if (prefab == null)
-            {
-                UnityEngine.Debug.LogWarning($"Could not find a ghost prefab named '{ghostName}' to open its authoring script.");
-                return;
-            }
-
-            // Prefer a non-Unity.* MonoBehaviour so we land on game code, not a framework authoring component.
-            var behaviours = prefab.GetComponentsInChildren<UnityEngine.MonoBehaviour>(true);
-            UnityEngine.MonoBehaviour fallback = null;
-            foreach (var behaviour in behaviours)
-            {
-                if (behaviour == null)
-                    continue;
-                fallback ??= behaviour;
-                var ns = behaviour.GetType().Namespace;
-                if (ns == null || !ns.StartsWith("Unity.", StringComparison.Ordinal))
-                {
-                    var userScript = UnityEditor.MonoScript.FromMonoBehaviour(behaviour);
-                    if (userScript != null)
-                    {
-                        AssetDatabase.OpenAsset(userScript);
-                        return;
-                    }
-                }
-            }
-
-            if (fallback != null)
-            {
-                var script = UnityEditor.MonoScript.FromMonoBehaviour(fallback);
-                if (script != null)
-                {
-                    AssetDatabase.OpenAsset(script);
-                    return;
-                }
-            }
-
-            // Last resort: surface the prefab itself so the click still does something useful.
-            UnityEditor.EditorGUIUtility.PingObject(prefab);
-        }
-
-        static UnityEngine.GameObject FindGhostPrefab(string ghostName)
-        {
-            var guids = AssetDatabase.FindAssets($"{ghostName} t:Prefab");
-            foreach (var guid in guids)
-            {
-                var path = AssetDatabase.GUIDToAssetPath(guid);
-                // Reject by file name before loading — FindAssets substring-matches and can return many prefabs.
-                if (System.IO.Path.GetFileNameWithoutExtension(path) != ghostName)
-                    continue;
-                var asset = AssetDatabase.LoadAssetAtPath<UnityEngine.GameObject>(path);
-                if (asset != null && asset.name == ghostName)
-                    return asset;
-            }
-            return null;
-        }
-
         static string StripGenericArity(string name)
         {
             var backtick = name.IndexOf('`');
@@ -172,78 +104,8 @@ namespace Unity.Netcode.Editor.Tracing.UI
             return line;
         }
 
-        /// <summary>
-        /// Sets the types to trace in the TracingDataAccess.Config.Data based on the selection in NetCodeTracingTargetSettings.
-        /// </summary>
-        internal static void SetTypesToTrace()
-        {
-            var list = NetcodeTracingTargetSettings.GetSelection()?.entries;
-            if (list == null)
-            {
-                return;
-            }
-
-            if (TracingDataAccess.Config.Data.Initialized)
-            {
-                TracingDataAccess.Config.Data.ResetTracingTargets();
-            }
-
-            foreach (var item in list)
-            {
-                var type = Type.GetType(item.assemblyQualifiedName);
-
-                if (type == null)
-                {
-                    Debug.Log($"Unknown assembly qualified name '{item.assemblyQualifiedName}'");
-                    continue;
-                }
-
-                // The backend already traces and diffs GhostInstance on every ghost, don't re-add it
-                if (type == typeof(GhostInstance))
-                    continue;
-
-                if (item.kind == (int)TracingTargetKind.System)
-                {
-                    TracingDataAccess.Config.Data.AddSystemTypeToTrace(TypeManager.GetSystemTypeIndex(type));
-                }
-                else if (item.required)
-                {
-                    TracingDataAccess.Config.Data.AddRequiredTypeToTrace(GetComponentTypeFromEntry(item));
-                }
-                else
-                {
-                    TracingDataAccess.Config.Data.AddOptionalTypeToTrace(GetComponentTypeFromEntry(item));
-                }
-            }
-
-            if (list.Count == 0)
-            {
-                TracingDataAccess.OnTypeTracesUpdated?.Invoke();
-            }
-        }
-
-        internal static bool IsGhostInstanceSelected()
-        {
-            var list = NetcodeTracingTargetSettings.GetSelection()?.entries;
-            if (list == null)
-                return false;
-            foreach (var item in list)
-            {
-                if (item.kind != (int)TracingTargetKind.System
-                    && Type.GetType(item.assemblyQualifiedName) == typeof(GhostInstance))
-                    return true;
-            }
-            return false;
-        }
-
-        static ComponentType GetComponentTypeFromEntry(TracingTargetSelectionEntry entry)
-        {
-            var type = Type.GetType(entry.assemblyQualifiedName);
-            if (type == null)
-                throw new System.Exception($"Could not load type: {entry.assemblyQualifiedName}");
-
-            return ComponentType.ReadWrite(type);
-        }
+        internal static bool IsTracingRunning =>
+            EditorApplication.isPlaying && !EditorApplication.isPaused && TracingDataAccess.Config.Data.EnableTracing;
 
         public static void SetHidden(VisualElement element, bool shouldHide)
         {

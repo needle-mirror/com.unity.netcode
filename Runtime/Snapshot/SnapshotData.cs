@@ -120,7 +120,12 @@ namespace Unity.Netcode
         /// </summary>
         public int SnapshotSize;
         /// <summary>
-        /// The history slot used to store the last received data from the server. It is always less than <see cref="GhostSystemConstants.SnapshotHistorySize"/>.
+        /// The number of history slots in this ghost's <see cref="SnapshotDataBuffer"/> ring buffer, resolved per ghost type at authoring time.
+        /// Corresponds to <see cref="GhostCollectionPrefabSerializer.SnapshotHistorySize"/>.
+        /// </summary>
+        public int SnapshotHistorySize;
+        /// <summary>
+        /// The history slot used to store the last received data from the server. It is always less than <see cref="SnapshotHistorySize"/>.
         /// </summary>
         public int LatestIndex;
         /// <summary>
@@ -167,14 +172,14 @@ namespace Unity.Netcode
 
             // The snapshot store is a ringbuffer. Once it is full, the entry after "latest" is the oldest (i.e. the next one to be overwritten).
             // That might however be uninitialized (tick 0) so we scan forward from that until we find a valid entry.
-            var oldestIndex = (LatestIndex + 1) % GhostSystemConstants.SnapshotHistorySize;
+            var oldestIndex = (LatestIndex + 1) % SnapshotHistorySize;
             while (oldestIndex != LatestIndex)
             {
                 snapshotData = (byte*)buffer.GetUnsafeReadOnlyPtr() + oldestIndex * SnapshotSize;
                 var oldestTick = new NetworkTick{SerializedData = *(uint*)snapshotData};
                 if (oldestTick.IsValid)
                     return oldestTick;
-                oldestIndex = (oldestIndex + 1) % GhostSystemConstants.SnapshotHistorySize;
+                oldestIndex = (oldestIndex + 1) % SnapshotHistorySize;
             }
 
             snapshotData = (byte*)buffer.GetUnsafeReadOnlyPtr() + LatestIndex * SnapshotSize;
@@ -188,13 +193,13 @@ namespace Unity.Netcode
         /// <returns>The snapshot index 'reverseOffset' back from the LatestIndex, returns null on an error </returns>
         internal unsafe int GetPreviousSnapshotIndexAtOffset(int reverseOffset)
         {
-            if (reverseOffset > GhostSystemConstants.SnapshotHistorySize)
+            if (reverseOffset > SnapshotHistorySize)
                 return LatestIndex;
 
             var previousIndex = (LatestIndex - reverseOffset);
             if (previousIndex < 0)
             {
-                previousIndex += GhostSystemConstants.SnapshotHistorySize;
+                previousIndex += SnapshotHistorySize;
             }
             return previousIndex;
         }
@@ -230,7 +235,7 @@ namespace Unity.Netcode
             var bufferData = (byte*)buffer.GetUnsafeReadOnlyPtr();
             for (slot = 0; slot < numBuffers; ++slot)
             {
-                var curIndex = (LatestIndex + GhostSystemConstants.SnapshotHistorySize - slot) % GhostSystemConstants.SnapshotHistorySize;
+                var curIndex = (LatestIndex + SnapshotHistorySize - slot) % SnapshotHistorySize;
                 var snapshotData = bufferData + curIndex * SnapshotSize;
                 var tick = new NetworkTick { SerializedData = *(uint*)snapshotData };
 
@@ -360,9 +365,20 @@ namespace Unity.Netcode
         /// of the header is constant.
         /// </summary>
         /// <returns>Size of the header at the beginning of the dynamic snapshot buffer</returns>
+        [Obsolete("This overload assumes the global default history size, but snapshot buffers are sized per ghost type. Pass the per-type size (e.g. SnapshotData.SnapshotHistorySize or GhostCollectionPrefabSerializer.SnapshotHistorySize) instead.", false)]
         public static uint GetHeaderSize()
         {
-            return (uint)GhostComponentSerializer.SnapshotSizeAligned(sizeof(uint) * GhostSystemConstants.SnapshotHistorySize);
+            return GetHeaderSize(GhostSystemConstants.SnapshotHistorySize);
+        }
+
+        /// <summary>
+        /// Get the size of the header at the beginning of the dynamic snapshot buffer for the given per-ghost-type history size.
+        /// </summary>
+        /// <param name="snapshotHistorySize">The number of history slots for this ghost type (see <see cref="SnapshotData.SnapshotHistorySize"/>).</param>
+        /// <returns>Size of the header at the beginning of the dynamic snapshot buffer</returns>
+        public static uint GetHeaderSize(int snapshotHistorySize)
+        {
+            return (uint)GhostComponentSerializer.SnapshotSizeAligned(sizeof(uint) * snapshotHistorySize);
         }
 
         /// <summary>
@@ -374,17 +390,33 @@ namespace Unity.Netcode
         /// <returns>pointer to dynamic buffer</returns>
         /// <exception cref="System.IndexOutOfRangeException">Thrown if the position is invalid</exception>
         /// <exception cref="System.InvalidOperationException">Thrown if bufferlength is less than headersize</exception>
+        [Obsolete("This overload assumes the global default history size, but snapshot buffers are sized per ghost type. Pass the per-type size (e.g. SnapshotData.SnapshotHistorySize or GhostCollectionPrefabSerializer.SnapshotHistorySize) instead.", false)]
         static public byte* GetDynamicDataPtr(byte* dynamicDataBuffer, int historyPosition, int bufferLength)
         {
-            var headerSize = GetHeaderSize();
+            return GetDynamicDataPtr(dynamicDataBuffer, historyPosition, bufferLength, GhostSystemConstants.SnapshotHistorySize);
+        }
+
+        /// <summary>
+        /// Retrieve the dynamic buffer history slot pointer for the given per-ghost-type history size.
+        /// </summary>
+        /// <param name="dynamicDataBuffer">Dynamic data buffer</param>
+        /// <param name="historyPosition">history position in buffer</param>
+        /// <param name="bufferLength">Length of buffer</param>
+        /// <param name="snapshotHistorySize">The number of history slots for this ghost type (see <see cref="SnapshotData.SnapshotHistorySize"/>).</param>
+        /// <returns>pointer to dynamic buffer</returns>
+        /// <exception cref="System.IndexOutOfRangeException">Thrown if the position is invalid</exception>
+        /// <exception cref="System.InvalidOperationException">Thrown if bufferlength is less than headersize</exception>
+        static public byte* GetDynamicDataPtr(byte* dynamicDataBuffer, int historyPosition, int bufferLength, int snapshotHistorySize)
+        {
+            var headerSize = GetHeaderSize(snapshotHistorySize);
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             //Must be aligned to 16 bytes
-            if (historyPosition < 0 || historyPosition >GhostSystemConstants.SnapshotHistorySize)
+            if (historyPosition < 0 || historyPosition >= snapshotHistorySize)
                 throw new System.IndexOutOfRangeException("invalid history position");
             if(bufferLength < headerSize)
                 throw new System.InvalidOperationException($"Snapshot dynamic buffer must always be at least {headerSize} bytes");
 #endif
-            var slotCapacity = GetDynamicDataCapacity(headerSize, bufferLength);
+            var slotCapacity = GetDynamicDataCapacity(headerSize, bufferLength, snapshotHistorySize);
             return dynamicDataBuffer + headerSize + historyPosition * slotCapacity;
         }
         /// <summary>
@@ -393,11 +425,24 @@ namespace Unity.Netcode
         /// <param name="headerSize">Header size</param>
         /// <param name="length">Length</param>
         /// <returns>The currently available space (masks + buffer data) available in each slot</returns>
+        [Obsolete("This overload assumes the global default history size, but snapshot buffers are sized per ghost type. Pass the per-type size (e.g. SnapshotData.SnapshotHistorySize or GhostCollectionPrefabSerializer.SnapshotHistorySize) instead.", false)]
         static public uint GetDynamicDataCapacity(uint headerSize, int length)
+        {
+            return GetDynamicDataCapacity(headerSize, length, GhostSystemConstants.SnapshotHistorySize);
+        }
+
+        /// <summary>
+        /// Return the currently available space (masks + buffer data) available in each slot for the given per-ghost-type history size.
+        /// </summary>
+        /// <param name="headerSize">Header size</param>
+        /// <param name="length">Length</param>
+        /// <param name="snapshotHistorySize">The number of history slots for this ghost type (see <see cref="SnapshotData.SnapshotHistorySize"/>).</param>
+        /// <returns>The currently available space (masks + buffer data) available in each slot</returns>
+        static public uint GetDynamicDataCapacity(uint headerSize, int length, int snapshotHistorySize)
         {
             if (length < headerSize)
                 return 0;
-            return (uint)(length - headerSize) / GhostSystemConstants.SnapshotHistorySize;
+            return (uint)(length - headerSize) / (uint)snapshotHistorySize;
         }
 
         /// <summary>
@@ -407,12 +452,25 @@ namespace Unity.Netcode
         /// <param name="dynamicDataSize">Dynamic data size</param>
         /// <param name="slotSize">Slot size</param>
         /// <returns>History buffer capacity</returns>
+        [Obsolete("This overload assumes the global default history size, but snapshot buffers are sized per ghost type. Pass the per-type size (e.g. SnapshotData.SnapshotHistorySize or GhostCollectionPrefabSerializer.SnapshotHistorySize) instead.", false)]
         static public uint CalculateBufferCapacity(uint dynamicDataSize, out uint slotSize)
         {
-            var headerSize = GetHeaderSize();
-            var newCapacity = headerSize + math.ceilpow2(dynamicDataSize * GhostSystemConstants.SnapshotHistorySize);
-            slotSize = (newCapacity - headerSize) / GhostSystemConstants.SnapshotHistorySize;
-            return newCapacity;
+            return CalculateBufferCapacity(dynamicDataSize, out slotSize, GhostSystemConstants.SnapshotHistorySize);
+        }
+
+        /// <summary>
+        /// Return the history buffer capacity and the resulting size of each history buffer slot necessary to store
+        /// the given dynamic data size, for the given per-ghost-type history size.
+        /// </summary>
+        /// <param name="dynamicDataSize">Dynamic data size</param>
+        /// <param name="slotSize">Slot size</param>
+        /// <param name="snapshotHistorySize">The number of history slots for this ghost type (see <see cref="SnapshotData.SnapshotHistorySize"/>).</param>
+        /// <returns>History buffer capacity</returns>
+        static public uint CalculateBufferCapacity(uint dynamicDataSize, out uint slotSize, int snapshotHistorySize)
+        {
+            var headerSize = GetHeaderSize(snapshotHistorySize);
+            slotSize = math.ceilpow2(dynamicDataSize);
+            return headerSize + slotSize * (uint)snapshotHistorySize;
         }
 
         /// <summary>

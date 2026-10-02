@@ -167,9 +167,12 @@ namespace Unity.Netcode
             entityManager.AddComponentData(prefabEntity, new LocalTransform() { Position = prefab.transform.localPosition, Rotation = prefab.transform.localRotation,
                 Scale = ghostObject.UseUniformScale ? prefab.transform.localScale.x : 1f });
             entityManager.AddComponentData(prefabEntity, new PendingClientGameObjectSpawn() { ShouldBeActive = prefab.activeSelf });
-
             // entityManager.SetEnabled(prefabEntity, prefab.activeSelf); // TODO-release this should be handled by entities engine side.
 
+            if (ghostObject.ParentReplication)
+            {
+                entityManager.AddComponentData(prefabEntity, new ParentingData() { Parent = Entity.Null, ParentingFlags = 0 });
+            }
 #if UNITY_EDITOR
 
             // Following is for BoundingBoxDebugGhostDrawer to draw bounding boxes around the ghost
@@ -222,7 +225,12 @@ namespace Unity.Netcode
             //TODO-next: NetDebug should not be a per-world object but a static
             //Debug.Log($"[{entityManager.World.Name}:PrefabRegistry] Creating Ghost Prefab Entity '{ghostAuthoring.gameObject.name}'.");
 
-            var config = ghostObject.AsConfig(prefab.gameObject.name); // TODO-next@prefabRegistration two prefabs with the same name will clash
+            var config = ghostObject.AsConfig(prefab.gameObject.name);
+            // Identify the ghost by its prefab asset GUID (when available) rather than by name, so that two prefabs
+            // sharing a name but living in different folders don't clash. Prefabs without an asset GUID (e.g. created
+            // at runtime) fall back to the name-based ghost type.
+            if (!string.IsNullOrEmpty(ghostObject.prefabId))
+                config.UUID5GhostType = GhostPrefabCreation.UUID5FromPrefabGuid(ghostObject.prefabId);
 
             NativeParallelHashMap<GhostPrefabCreation.Component, GhostPrefabCreation.ComponentOverride> overrides = default;
             if (Application.isPlaying)

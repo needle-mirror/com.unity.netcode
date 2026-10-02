@@ -1,4 +1,5 @@
 using System;
+using Unity.Netcode.Generators.Utilities;
 
 namespace Unity.Netcode.Generators
 {
@@ -34,6 +35,19 @@ namespace Unity.Netcode.Generators
         public override int GetHashCode()
         {
             return Key.GetHashCode() ^ Attribute.GetHashCode();
+        }
+
+        // Since CoreCLR seeds string.GetHashCode per process, use this rather than GetHashCode() for
+        // anything that names generated code. It covers the same fields as Equals, so descriptions
+        // that compare equal share a name, and it comes out the same on every compile.
+        public ulong GetStableHash()
+        {
+            var isQuantized = Attribute.quantization > 0 ? 1 : 0;
+            var interpolated = (int)(Attribute.smoothing & (uint)TypeAttribute.AttributeFlags.Interpolated);
+            return TypeHash.CombineFNV1A64(TypeHash.FNV1A64(Key),
+                TypeHash.FNV1A64(isQuantized),
+                TypeHash.FNV1A64(Attribute.subtype),
+                TypeHash.FNV1A64(interpolated));
         }
     }
 

@@ -202,3 +202,11 @@ Clients have the interpolation and prediction timeline which behave differently.
 
 - See the [timelines section](interpolation.md#timelines) on the interpolation page.
 - For more implementation details, see [time synchronization](time-synchronization.md#the-networktimesystem).
+
+## Additional resources
+
+- [Prediction in Netcode for Entities](prediction-n4e.md)
+- [Prediction smoothing](prediction-smoothing.md)
+- [Prediction switching](prediction-switching.md)
+- [Prediction edge cases and known issues](prediction-details.md)
+- [Prediction Tracing Tool](testing/prediction-tracing-tool.md)

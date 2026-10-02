@@ -8,7 +8,7 @@ namespace Unity.Netcode
     /// enable packet dumps.
     /// </summary>
     [HelpURL(Authoring.HelpURLs.NetCodeDebugConfigAuthoring)]
-    [AddComponentMenu("Multiplayer/NetCode Debug Config Authoring", 5)]
+    [AddComponentMenu("Multiplayer/Netcode Debug Config Authoring", 5)]
     public class NetcodeDebugConfigAuthoring : MonoBehaviour
     {
         /// <summary>

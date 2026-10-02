@@ -10,6 +10,8 @@ using Unity.Transforms;
 using UnityEngine;
 using UnityEngine.TestTools;
 
+#pragma warning disable 0618 // Write groups are obsolete; will be removed in Entities 7.0
+
 namespace Unity.Netcode.Tests
 {
     [WriteGroup(typeof(LocalToWorld))]
@@ -266,4 +268,6 @@ namespace Unity.Netcode.Tests
         }
     }
 }
+
+#pragma warning restore 0618
 #endif

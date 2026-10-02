@@ -1,4 +1,4 @@
-// IMPORTANT NOTE: This file is shared with NetCode source generators
+// IMPORTANT NOTE: This file is shared with Netcode source generators
 // NO UnityEngine, UnityEditor or other packages dll references are allowed here.
 // IF YOU CHANGE THIS FILE, REMEMBER TO RECOMPILE THE SOURCE GENERATORS
 

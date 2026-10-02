@@ -24,7 +24,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
     /// <summary>
     /// Reflection-based facts about candidate tracing target types — what counts as an ECS system or
     /// component, which systems run in the prediction loop, which worlds a system can exist in — shared by
-    /// the target selection window, the toolbar filter and the tracing config translation.
+    /// the target selection window and <see cref="TracingTargetId"/>.
     /// </summary>
     internal static class TracingTargetTypes
     {
@@ -38,15 +38,31 @@ namespace Unity.Netcode.Editor.Tracing.UI
         static HashSet<Type> s_NetcodePhysicsMovedFixedStepSystems;
 
         /// <summary>
-        /// True for managed <see cref="ComponentSystemBase"/> systems and concrete unmanaged <see cref="ISystem"/>
-        /// types, matching what the selection window collects and how persisted tracing targets are resolved.
+        /// True for concrete managed <see cref="ComponentSystemBase"/> and unmanaged <see cref="ISystem"/> types,
+        /// matching what the selection window collects and how persisted tracing targets are resolved.
         /// </summary>
         internal static bool IsTracingEcsSystemType(Type type) =>
-            type != null && (
+            type is { IsAbstract: false } && (
                 (typeof(ComponentSystemBase).IsAssignableFrom(type) && type.IsClass)
-                || (typeof(ISystem).IsAssignableFrom(type) && type.IsValueType && !type.IsAbstract));
+                || (typeof(ISystem).IsAssignableFrom(type) && type.IsValueType));
 
         internal static bool IsUnmanagedComponentType(Type type) => type is { IsValueType: true };
+
+        /// <summary>
+        /// The concrete component types the <see cref="TypeManager"/> has registered: what the selection window
+        /// offers, and what a persisted component target must still be to reach the runtime config.
+        /// </summary>
+        internal static void CollectRegisteredComponentTypes(HashSet<Type> into)
+        {
+            TypeManager.Initialize();
+            foreach (var typeInfo in TypeManager.AllTypes)
+            {
+                var type = typeInfo.Type;
+                if (type == null || type.IsAbstract || typeInfo.Category != TypeManager.TypeCategory.ComponentData)
+                    continue;
+                into.Add(type);
+            }
+        }
 
         /// <summary>
         /// Tag vs data classification matches the Entities manual: unmanaged <see cref="IComponentData"/> with no
@@ -67,8 +83,6 @@ namespace Unity.Netcode.Editor.Tracing.UI
 
             return ComponentDataShapeKind.Tag;
         }
-
-        internal static string TypeKey(Type type) => !string.IsNullOrEmpty(type.AssemblyQualifiedName) ? type.AssemblyQualifiedName : type.FullName;
 
         static WorldSystemFilterFlags GetWorldFilterFlags(Type type)
         {
@@ -178,7 +192,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
             {
                 foreach (var type in systemTypes)
                 {
-                    if (!IsTracingEcsSystemType(type) || type.IsAbstract)
+                    if (!IsTracingEcsSystemType(type))
                     {
                         continue;
                     }

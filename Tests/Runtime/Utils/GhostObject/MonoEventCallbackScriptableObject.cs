@@ -13,9 +13,11 @@ namespace Unity.Netcode.Tests
         public event Action<GameObject> OnAwake;
         public event Action<GameObject> OnStart;
         public event Action<GameObject> OnEnableEvent;
+        public event Action<GameObject> OnGhostSpawnEvent;
         public event Action<GameObject> OnPrediction;
         public event Action<GameObject> OnFixedPrediction;
         public event Action<GameObject> OnDestroy;
+        public event Action<GameObject> OnGhostDespawnEvent;
 
 
         public void TriggerAwake(GameObject self)
@@ -33,6 +35,11 @@ namespace Unity.Netcode.Tests
             OnEnableEvent?.Invoke(self);
         }
 
+        public void TriggerOnNetworkSpawn(GameObject self)
+        {
+            OnGhostSpawnEvent?.Invoke(self);
+        }
+
         public void TriggerOnPrediction(GameObject self)
         {
             OnPrediction?.Invoke(self);
@@ -48,13 +55,20 @@ namespace Unity.Netcode.Tests
             OnDestroy?.Invoke(self);
         }
 
+        public void TriggerOnNetworkDespawn(GameObject self)
+        {
+            OnGhostDespawnEvent?.Invoke(self);
+        }
+
         public void ClearEvents()
         {
             OnAwake = null;
             OnStart = null;
             OnEnableEvent = null;
+            OnGhostSpawnEvent = null;
             OnPrediction = null;
             OnDestroy = null;
+            OnGhostDespawnEvent = null;
         }
     }
 }

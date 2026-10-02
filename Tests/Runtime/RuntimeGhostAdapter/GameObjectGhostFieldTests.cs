@@ -753,6 +753,60 @@ namespace Unity.Netcode.Tests
             await testWorld.TickMultipleAsync(1); // This should not log any error
             Assert.IsTrue(systemWithDependencyNext.done);
         }
+
+        [Test(Description = "Validate that GhostField and GhostComponentRef values can be written to and read from regardless of spawn status")]
+        public async Task TestDelayedSpawnGhostFieldReadAndWrite()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("DelayedGhostField", delaySpawning: true);
+
+            int ticksBeforeReplication = 4;
+
+            var serverObj = Object.Instantiate(prefab);
+            var serverGhost = serverObj.GetComponent<GhostObject>();
+
+            var initialValue = 3;
+            serverObj.SomeGhostField.Value = initialValue;
+            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=initialValue};
+            Assert.That(serverObj.SomeGhostField.Value, Is.EqualTo(initialValue), "GhostField write while unspawned should be readable while unspawned");
+            Assert.That(serverObj.SomeBridgedVar.Value.value, Is.EqualTo(initialValue), "GhostComponentRef write while unspawned should be readable while unspawned");
+
+            serverGhost.Spawn();
+            await testWorld.TickMultipleAsync(ticksBeforeReplication);
+
+            // Check the client object was spawned
+            Assert.That(PredictionCallbackHelper.ClientInstances.Count,  Is.EqualTo(1), "Client object should have been spawned");
+            var clientObj = PredictionCallbackHelper.ClientInstances[0];
+            Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(initialValue), "GhostField value should be replicated to the client on spawn");
+            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(initialValue), "GhostComponentRef value should be replicated to the client on spawn");
+
+            var updatedValue = initialValue + 1;
+            serverObj.SomeGhostField.Value = updatedValue;
+            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=updatedValue};
+
+            await testWorld.TickMultipleAsync(ticksBeforeReplication);
+            Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(updatedValue), "GhostField write while spawned should be synchronized as normal");
+            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(updatedValue), "GhostComponentRef write while spawned should be synchronized as normal");
+
+            serverGhost.Despawn();
+            await testWorld.TickMultipleAsync(ticksBeforeReplication);
+            Assert.That(serverObj.SomeGhostField.Value, Is.EqualTo(updatedValue), "GhostField value should still be readable after despawn");
+            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(updatedValue), "GhostComponentRef value should still be readable after despawn");
+
+            var thirdValue = updatedValue + 1;
+            serverObj.SomeGhostField.Value = thirdValue;
+            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=thirdValue};
+
+            serverGhost.Spawn();
+            await testWorld.TickMultipleAsync(ticksBeforeReplication);
+
+            // Grab a reference to the newly created client entity
+            clientObj = PredictionCallbackHelper.ClientInstances[0];
+            Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(thirdValue), "GhostField the value written between spawns should be replicated");
+            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(thirdValue), "GhostComponentRef the value written between spawns should be replicated");
+        }
     }
 
     [DisableAutoCreation]

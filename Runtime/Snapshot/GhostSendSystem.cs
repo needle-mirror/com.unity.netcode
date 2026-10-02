@@ -73,6 +73,37 @@ namespace Unity.Netcode
 #else
             32;
 #endif
+        /// <summary>The smallest per-ghost-type snapshot history size we allow: the current write slot plus enough baselines for delta-compression to function once the in-flight saturation guard has reserved its slots.</summary>
+        public const int MinSnapshotHistorySize = 4;
+        /// <summary>The largest per-ghost-type snapshot history size we allow, matching the default (and previous maximum) of 32.</summary>
+        public const int MaxSnapshotHistorySize = 32;
+
+        /// <summary>
+        /// Recommends a per-ghost-type snapshot history size from the ghost's send rate and an assumed worst-case round-trip-time (350ms).
+        /// The history must retain a baseline slot for every in-flight (un-acked) snapshot, plus the acked baseline we delta
+        /// against, and the current write slot; plus one more to avoid tripping the saturate guard, plus two more for partial sends.
+        /// </summary>
+        /// <param name="maxSendRate">The ghost's <see cref="GhostPrefabCreation.Config.MaxSendRate"/> in Hz (0 = send every snapshot).</param>
+        /// <param name="tickRate">The (defaults-resolved) tick rate configuration, used to derive the same effective send interval the send system enforces (see <see cref="ClientServerTickRate.CalculateNetworkSendIntervalOfGhostInTicks"/>).</param>
+        /// <returns>A recommended history size, clamped to [<see cref="MinSnapshotHistorySize"/>, <see cref="MaxSnapshotHistorySize"/>].</returns>
+        public static int CalculateRecommendedSnapshotHistorySize(byte maxSendRate, in ClientServerTickRate tickRate)
+        {
+            var sendIntervalTicks = tickRate.CalculateNetworkSendIntervalOfGhostInTicks(maxSendRate);
+            const int assumedRoundTripMs = 350;
+            var typicallyInFlight = (int)math.ceil((assumedRoundTripMs / 1000f) * tickRate.NetworkTickRate / sendIntervalTicks);
+            const int reservedSlots = 5;
+            return math.clamp(typicallyInFlight + reservedSlots, MinSnapshotHistorySize, MaxSnapshotHistorySize);
+        }
+
+        /// <summary>Resolves an authored per-ghost-type snapshot history size: 0 means the global default (<see cref="SnapshotHistorySize"/>); any other value is used as-is, clamped to the supported range.</summary>
+        /// <param name="authoredValue">The authored value, where 0 means "use the global default".</param>
+        /// <returns>The resolved history size, guaranteed to be within <see cref="MinSnapshotHistorySize"/> and <see cref="MaxSnapshotHistorySize"/>.</returns>
+        public static int ResolveSnapshotHistorySize(byte authoredValue)
+        {
+            return authoredValue == 0
+                ? SnapshotHistorySize
+                : math.clamp((int)authoredValue, MinSnapshotHistorySize, MaxSnapshotHistorySize);
+        }
         /// <summary>At most, around half the snapshot can consist of new prefabs to use.</summary>
         public const uint MaxNewPrefabsPerSnapshot = 32u;
         /// <summary>
@@ -1080,10 +1111,7 @@ namespace Unity.Netcode
                     else
                     {
                         netDebug.LogError($"Failed to send a snapshot to a client with BeginSend error: {result}, attempt:{attempt}!");
-                        if (result == (int)Networking.Transport.Error.StatusCode.NetworkPacketOverflow)
-                        {
-                            serializeResult = SerializeEnitiesResult.Abort;
-                        }
+                        serializeResult = SerializeEnitiesResult.Abort;
                     }
 
                     if (serializeResult == SerializeEnitiesResult.Failed)
@@ -1488,6 +1516,7 @@ namespace Unity.Netcode
                 int serializerDataSize = prefabSerializer.SnapshotSize;
                 chunkState.baseImportance = (ushort) math.max(1, prefabSerializer.BaseImportance);
                 chunkState.maxSendRateAsSimTickInterval = prefabSerializer.MaxSendRateAsSimTickInterval;
+                chunkState.snapshotHistorySize = prefabSerializer.SnapshotHistorySize;
                 chunkState.AllocateSnapshotData(serializerDataSize, ghostChunk.Capacity);
                 var importanceTick = currentTick;
                 // We include MinSendImportance/MaxSendRate because there is no good reason to gate/defer the FIRST SEND of ALL

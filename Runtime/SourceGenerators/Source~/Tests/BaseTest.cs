@@ -38,4 +38,29 @@ namespace Unity.Netcode.GeneratorTests
             LogAssert.ResetDebugLogger();
         }
     }
+
+    /// <summary>
+    /// Deletes the temp folder and generated files created in <see cref="GeneratorTestHelpers.OutputFolder"/>.
+    /// Using a SetUpFixture to ensure this code runs for all tests in this namespace, even if they don't inherit from <see cref="BaseTest"/>
+    /// </summary>
+    [SetUpFixture]
+    class TestOutputCleanupFixture
+    {
+        [OneTimeTearDown]
+        public void DeleteTestOutput()
+        {
+            try
+            {
+                if (Directory.Exists(GeneratorTestHelpers.OutputFolder))
+                {
+                    Directory.Delete(GeneratorTestHelpers.OutputFolder, true);
+                }
+            }
+            catch (Exception e)
+            {
+                // Log a message rather than failing the run if the delete fails.
+                TestContext.Progress.WriteLine($"Unable to delete '{GeneratorTestHelpers.OutputFolder}': {e.Message}");
+            }
+        }
+    }
 }

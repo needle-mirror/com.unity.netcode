@@ -1,4 +1,5 @@
 * [Netcode for Entities package](index.md)
+* [Upgrade from 1.x to 7.x](upgrade-guide.md)
 * [Client and server worlds networking model](client-server-worlds.md)
 * [Network topologies](network-topologies.md)
   * [Choose a network topology](choose-network-topology.md)
@@ -47,6 +48,7 @@
   * [Logging](testing/logging.md)
   * [PlayMode Tool](testing/playmode-tool.md)
   * [Network Profiler tool](testing/network-profiler.md)
+  * [Prediction Tracing Tool](testing/prediction-tracing-tool.md)
   * [Thin clients](testing/thin-clients.md)
   * [Gather metrics](testing/metrics.md)
   * [Source generators](testing/source-generators.md)

@@ -489,15 +489,32 @@ namespace Unity.Netcode.Tests
             Assert.IsTrue(clientGhosts.IsEmpty, "All ghost should have been despawn by the client");
         }
 
-        [Test]
-        public async Task DespawnFromNetworkWorksProperly([Values] bool destroyInLateUpdate)
+        public enum DestroyTiming
         {
+            DestroyInLateUpdate,
+            DestroyAfterUpdate
+        }
+
+        public enum SpawnType
+        {
+            NormalSpawn,
+            DelayedSpawn
+        }
+        [Test]
+        public async Task DespawnFromNetworkWorksProperly([Values] DestroyTiming destroyTiming, [Values] SpawnType spawnType)
+        {
+            var destroyInLateUpdate = destroyTiming == DestroyTiming.DestroyInLateUpdate;
+            var isDelayedSpawn = spawnType == SpawnType.DelayedSpawn;
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest();
 
-            var cubePrefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("BasicCube");
+            var cubePrefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("BasicCube", delaySpawning: isDelayedSpawn);
             await testWorld.ConnectAsync(enableGhostReplication:true);
-            var serverObj = GameObject.Instantiate(cubePrefab);
+            var serverObj = Object.Instantiate(cubePrefab);
+            if (isDelayedSpawn)
+            {
+                serverObj.GetComponent<GhostObject>().Spawn();
+            }
             await testWorld.TickMultipleAsync(4);
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
 
@@ -521,8 +538,15 @@ namespace Unity.Netcode.Tests
                 Assert.IsTrue(ghostObject.World.EntityManager.GetComponentData<DummyInput>(ghostObject.Entity).value == 123);
             }
 
-            serverObj.OnDestroyEvent += OnDestroy;
-            clientObj.OnDestroyEvent += OnDestroy;
+            serverObj.OnGhostDespawnEvent += OnDestroy;
+            clientObj.OnGhostDespawnEvent += OnDestroy;
+
+            // With DelayedSpawn, it's not guaranteed that the World and the Entity will be valid in OnDestroy
+            if (!isDelayedSpawn)
+            {
+                serverObj.OnDestroyEvent += OnDestroy;
+                clientObj.OnDestroyEvent += OnDestroy;
+            }
 
             Assert.AreNotEqual(clientObj, serverObj);
             Assert.IsTrue(clientObj != null);

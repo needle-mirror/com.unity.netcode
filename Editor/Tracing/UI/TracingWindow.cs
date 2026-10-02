@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
+using Unity.Netcode.Editor.Tracing.UI.FilterPanel;
 using Unity.Netcode.Editor.Tracing.UI.TickInspector;
 using Unity.Netcode.Editor.Tracing.UI.Timeline;
 using Unity.Netcode.Tracing;
@@ -41,20 +42,21 @@ namespace Unity.Netcode.Editor.Tracing.UI
         Button m_SetTracingTargetButton;
         CancellationTokenSource m_Cts;
         TracingToolbarView m_Toolbar;
+        TracingFilterPanel m_FilterPanel;
+        VisualElement m_MainColumn;
         SceneVisualizationView m_SceneVisView;
-        bool m_TracingSelectionHasBeenSetAtLeastOnce;
         TracingDataAccess.ProcessedWorldsData m_Data { get; set; }
         bool m_HasBeenCleared;
         TracingViewFilters m_TracingViewFilters = new();
+        bool m_FilterPanelVisible;
+        bool m_GhostInstanceSelected;
         // Defers the tick inspector's tree rebuild while the fuzzy-threshold slider is dragged.
         IVisualElementScheduledItem m_TickInspectorFilterDebounce;
         const long k_TickInspectorFilterDebounceMs = 150;
 
 
-#if NETCODE_TRACING_TOOL
         // 3007 is the same as the playmode tools window, to stay in that same group
         [MenuItem("Window/Multiplayer/Prediction Tracing Tool", priority = 3007)]
-#endif
         internal static void ShowWindow()
         {
             GetWindow<TracingWindow>(false, k_WindowTitle, true);
@@ -69,20 +71,31 @@ namespace Unity.Netcode.Editor.Tracing.UI
         #region Load Gui
         public void CreateGUI()
         {
-            LoadStylesheets();
-            TracingWindowUtility.SetTypesToTrace();
-            m_TracingViewFilters.HideGhostInstance = !TracingWindowUtility.IsGhostInstanceSelected();
-            m_TracingSelectionHasBeenSetAtLeastOnce = TracingDataAccess.Config.Data.TracingTypesSelected();
+            ApplyStyleSheets(rootVisualElement);
+            m_GhostInstanceSelected = TracingTargetStore.IsSelected(typeof(GhostInstance));
             CreateViews();
             EditorApplication.pauseStateChanged -= OnPauseStateChanged;
             EditorApplication.pauseStateChanged += OnPauseStateChanged;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
-            NetcodeTracingTargetSettings.OnSelectionChanged -= OnNetcodeSelectionChanged;
-            NetcodeTracingTargetSettings.OnSelectionChanged += OnNetcodeSelectionChanged;
+            TracingTargetStore.Changed -= OnTargetsChanged;
+            TracingTargetStore.Changed += OnTargetsChanged;
+            ShowTracesUnlessRecording();
         }
 
-        void LoadStylesheets()
+        async void ShowTracesUnlessRecording()
+        {
+            if (TracingWindowUtility.IsTracingRunning)
+            {
+                SetPlaymodeLabel();
+                return;
+            }
+
+            await ProcessTrace();
+        }
+
+        // Adds the tracing tool's stylesheets to <paramref name="root"/>.
+        internal static void ApplyStyleSheets(VisualElement root)
         {
             var ussFile = AssetDatabase.LoadAssetAtPath<StyleSheet>(k_StyleSheetPath);
 
@@ -90,8 +103,8 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 ? AssetDatabase.LoadAssetAtPath<StyleSheet>(k_VariablesDarkPath)
                 : AssetDatabase.LoadAssetAtPath<StyleSheet>(k_VariablesLightPath);
 
-            rootVisualElement.styleSheets.Add(ussFile);
-            rootVisualElement.styleSheets.Add(ussVariables);
+            root.styleSheets.Add(ussFile);
+            root.styleSheets.Add(ussVariables);
         }
         void CreateViews()
         {
@@ -100,16 +113,27 @@ namespace Unity.Netcode.Editor.Tracing.UI
             m_Toolbar.onClearButtonClicked += OnClearButtonClicked;
             m_Toolbar.OnTracingSelectionChanged += OnTracingSelectionChanged;
             m_Toolbar.OnTracingEnabledToggled += OnTracingEnabledToggled;
-            m_Toolbar.OnChangedValuesOnlyToggled += OnChangedValuesOnlyToggled;
-            m_Toolbar.OnFuzzyDiffThresholdChanged += OnFuzzyDiffThresholdChanged;
-            m_Toolbar.OnSelectedDiffReasonsChanged += OnSelectedDiffReasonsChanged;
             m_Toolbar.OnReplayRenderingFrequencyChanged += HandleReplayFrequencyChanged;
             m_Toolbar.OnPlaybackToggled += HandlePlaybackToggled;
-            m_Toolbar.OnTracingTargetVisibilityChanged += OnTracingTargetVisibilityChanged;
+            m_Toolbar.OnPanelToggleClicked += OnPanelToggleClicked;
             m_DataObservers.Add(m_Toolbar);
-            rootVisualElement.Add(m_Toolbar.Create());
+            var toolbarRoot = m_Toolbar.Create();
+            rootVisualElement.Add(toolbarRoot);
+            // The "Filter Options" side panel pops out and collapses from the left
+            var contentRow = new VisualElement();
+            contentRow.AddToClassList(TracingWindowUssClasses.ContentRow);
+            m_FilterPanel = new TracingFilterPanel();
+            m_FilterPanel.OnFiltersChanged += OnFiltersChanged;
+            contentRow.Add(m_FilterPanel);
+            m_MainColumn = new VisualElement();
+            m_MainColumn.AddToClassList(TracingWindowUssClasses.MainColumn);
+            contentRow.Add(m_MainColumn);
+            rootVisualElement.Add(contentRow);
+            m_Toolbar.FilterPanel = m_FilterPanel;
 
             m_SceneVisView = new SceneVisualizationView();
+            m_SceneVisView.PlaybackMode = TracingToolUserSettings.instance.ReplayFrequency;
+            m_SceneVisView.PlaybackSpeed = TracingToolUserSettings.instance.ReplaySpeed;
             m_DataObservers.Add(m_SceneVisView);
             m_Toolbar.OnReplaySpeedChanged += HandleReplaySpeedChanged;
             m_SceneVisView.PlaybackStateChanged += HandleSceneVisPlaybackStateChanged;
@@ -126,28 +150,46 @@ namespace Unity.Netcode.Editor.Tracing.UI
 
             m_TimelineView = new TimelineView();
             m_TimelineView.OnTracingSelectionChange += OnTracingSelectionChanged;
-            m_TimelineView.SetFilters(m_TracingViewFilters);
             m_DataObservers.Add(m_TimelineView);
-            rootVisualElement.Add(m_TimelineView.Create());
+            m_MainColumn.Add(m_TimelineView.Create());
 
             m_TickInspector = new TickInspectorView();
             m_DataObservers.Add(m_TickInspector);
-            rootVisualElement.Add(m_TickInspector.Create());
-            m_TickInspector.SetFilters(m_TracingViewFilters);
-            m_Toolbar.SetFilters(m_TracingViewFilters);
+            m_MainColumn.Add(m_TickInspector.Create());
+
+            SyncViewFiltersFromPanel();
+            ApplyFiltersToViews();
+            SetFilterPanelVisible(
+                TracingToolUserSettings.instance.FilterPanelVisibility == FilterPanelVisibility.UserOpened);
 
             // Root view for play mode label while dataless or play mode not paused
             CreatePlayModeContainer();
-            rootVisualElement.Add(m_PlayModeLabelContainer);
+            m_MainColumn.Add(m_PlayModeLabelContainer);
             rootVisualElement.AddToClassList(TracingWindowUssClasses.Base);
 
+        }
+
+        void OnPanelToggleClicked()
+        {
+            SetFilterPanelVisible(!m_FilterPanelVisible);
+            // The user chose a panel state: remember it and stop auto-opening after processing traces.
+            TracingToolUserSettings.instance.FilterPanelVisibility = m_FilterPanelVisible
+                ? FilterPanelVisibility.UserOpened
+                : FilterPanelVisibility.UserClosed;
+        }
+
+        void SetFilterPanelVisible(bool visible)
+        {
+            m_FilterPanelVisible = visible;
+            TracingWindowUtility.SetHidden(m_FilterPanel, !visible);
+            m_Toolbar.SetPanelToggleActive(visible);
         }
 
         void CreatePlayModeContainer()
         {
             m_PlayModeLabelContainer = new VisualElement();
 
-            var label = TracingDataAccess.Config.Data.TracingTypesSelected()
+            var label = TracingTargetStore.HasValidSelection()
                 ? k_EnterPlayModeText
                 : k_SetTracingTarget;
             m_PlayModeLabel = new Label(label);
@@ -158,42 +200,27 @@ namespace Unity.Netcode.Editor.Tracing.UI
             m_SetTracingTargetButton = new Button()
             {
                 text = "Set prediction tracing target",
-                tooltip = "Change the prediction tracing target to capture data from a different source."
+                tooltip = TracingFilterPanel.k_TooltipChangeTargets
             };
 
             m_SetTracingTargetButton.AddToClassList(TracingWindowUssClasses.SetTracingTargetButton);
-            TracingWindowUtility.SetHidden(m_SetTracingTargetButton, TracingDataAccess.Config.Data.TracingTypesSelected());
+            TracingWindowUtility.SetHidden(m_SetTracingTargetButton, TracingTargetStore.HasValidSelection());
             m_SetTracingTargetButton.clicked += SelectTracingTargetWindow.ShowWindow;
             m_PlayModeLabelContainer.Add(m_SetTracingTargetButton);
-
-            rootVisualElement.Add(m_PlayModeLabelContainer);
         }
 
-        void OnTracingTargetVisibilityChanged(HashSet<string> hiddenSystemType, HashSet<string> hiddenComponentTypes)
+        void OnFiltersChanged(FilterChangeKind change)
         {
-            m_TracingViewFilters.HiddenSystems = hiddenSystemType;
-            m_TracingViewFilters.HiddenComponents = hiddenComponentTypes;
-            ApplyFiltersToViews();
+            SyncViewFiltersFromPanel();
+            // Dragging the threshold slider is debounced during the drag.
+            ApplyFiltersToViews(debounceTickInspector: change == FilterChangeKind.FuzzyDiffThreshold);
         }
 
-        void OnChangedValuesOnlyToggled(bool changedValuesOnly)
+        void SyncViewFiltersFromPanel()
         {
-            m_TracingViewFilters.ChangedValuesOnly = changedValuesOnly;
-            ApplyFiltersToViews();
-        }
-
-        void OnFuzzyDiffThresholdChanged(float fuzzyDiffThreshold)
-        {
-            if (m_TracingViewFilters.FuzzyDiffThreshold == fuzzyDiffThreshold)
-                return;
-            m_TracingViewFilters.FuzzyDiffThreshold = fuzzyDiffThreshold;
-            ApplyFiltersToViews(debounceTickInspector: true);
-        }
-
-        void OnSelectedDiffReasonsChanged(DiffInfo.DiffReasons selectedReasons)
-        {
-            m_TracingViewFilters.EnabledDiffReasons = selectedReasons;
-            ApplyFiltersToViews();
+            m_TracingViewFilters.EnabledDiffReasons = m_FilterPanel.SelectedDiffReasons;
+            m_TracingViewFilters.ChangedValuesOnly = m_FilterPanel.ChangedValuesOnly;
+            m_TracingViewFilters.FuzzyDiffThreshold = m_FilterPanel.FuzzyDiffThreshold;
         }
 
         // Re-renders the already-built views from the stored aggregates; no diff recomputation.
@@ -219,11 +246,13 @@ namespace Unity.Netcode.Editor.Tracing.UI
         void HandleReplayFrequencyChanged(object sender, ReplayRenderingFrequency frequency)
         {
             m_SceneVisView.PlaybackMode = frequency;
+            TracingToolUserSettings.instance.ReplayFrequency = frequency;
         }
 
         void HandleReplaySpeedChanged(object sender, float speed)
         {
             m_SceneVisView.PlaybackSpeed = speed;
+            TracingToolUserSettings.instance.ReplaySpeed = speed;
         }
 
         void HandlePlaybackToggled(bool isPlaying)
@@ -264,7 +293,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 m_SelectedTickID = default;
                 m_Data = null;
                 // The record button restarts the recording with the selection as it stands now.
-                TracingRecordingTargets.CaptureFromConfig();
+                TracingTargetStore.CaptureRecording();
             }
             SetPlaymodeLabel();
 
@@ -312,9 +341,8 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 m_SelectedFrameID = default;
                 m_SelectedTickID = default;
                 m_HasBeenCleared = false;
-                if (!TracingDataAccess.Config.Data.Initialized) TracingWindowUtility.SetTypesToTrace();
                 // The recording that starts this play session uses the selection as it stands now.
-                TracingRecordingTargets.CaptureFromConfig();
+                TracingTargetStore.CaptureRecording();
             }
             else if (
                     state == PlayModeStateChange.EnteredEditMode
@@ -336,17 +364,10 @@ namespace Unity.Netcode.Editor.Tracing.UI
             if(!EditorApplication.isPlaying)
                 return;
 
-            if (state == PauseState.Paused
-                && TracingDataAccess.Config.Data.EnableTracing
-                && TracingDataAccess.Config.Data.IsTracingEnabledAndReady()
-               )
+            if (state == PauseState.Paused && m_Data == null && m_Cts == null)
             {
                 m_HasBeenCleared = false;
                 await ProcessTrace();
-            }
-            else if (state == PauseState.Paused && !TracingDataAccess.Config.Data.EnableTracing)
-            {
-                SetPlaymodeLabel();
             }
             else if (state == PauseState.Unpaused && !TracingDataAccess.Config.Data.EnableTracing)
             {
@@ -359,7 +380,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 {
                     await m_SceneVisView.StopPlaybackAsync();
 
-                    TracingRecordingTargets.MergeFromConfig();
+                    TracingTargetStore.MergeRecording();
                     // ResetViews cannot be used for this edge case
                     // Clear() sets selected frame and tick to default, but we want to keep the selection when unpausing
                     foreach (var view in m_StaticViews)
@@ -386,35 +407,38 @@ namespace Unity.Netcode.Editor.Tracing.UI
                     SetPlaymodeLabel();
                     TracingWindowUtility.SetHidden(m_PlayModeLabelContainer, false);
                     TracingDataAccess.DisposeProcessedWorldData();
+                    m_FilterPanel?.SetPresentDiffReasons(default);
                     TracingDisplayState.SetShowingTraces(false);
                 }
             }
         }
         #endregion
 
-        void OnNetcodeSelectionChanged()
+        void OnTargetsChanged(TracingTargetChanges change)
         {
-            TracingWindowUtility.SetTypesToTrace();
-            var hideGhostInstance = !TracingWindowUtility.IsGhostInstanceSelected();
-            if (hideGhostInstance != m_TracingViewFilters.HideGhostInstance)
+            if ((change & TracingTargetChanges.Selection) != 0)
             {
-                m_TracingViewFilters.HideGhostInstance = hideGhostInstance;
+                SetPlaymodeLabel();
                 // GhostInstance is always traced, so (de)selecting it re-renders the views
                 // instead of asking for new traces like any other target.
+                var ghostInstanceSelected = TracingTargetStore.IsSelected(typeof(GhostInstance));
+                if (ghostInstanceSelected != m_GhostInstanceSelected)
+                {
+                    m_GhostInstanceSelected = ghostInstanceSelected;
+                    ApplyFiltersToViews();
+                    return;
+                }
+            }
+
+            if ((change & TracingTargetChanges.Visibility) != 0)
                 ApplyFiltersToViews();
-            }
-            if (!m_TracingSelectionHasBeenSetAtLeastOnce)
-            {
-                m_TracingSelectionHasBeenSetAtLeastOnce = true;
-                TracingWindowUtility.SetHidden(m_SetTracingTargetButton, TracingDataAccess.Config.Data.TracingTypesSelected());
-            }
-            m_Toolbar.SetHidden(!m_TracingSelectionHasBeenSetAtLeastOnce);
-            SetPlaymodeLabel();
         }
 
         async Task ProcessTrace()
         {
-            m_Cts = new CancellationTokenSource();
+            m_Cts?.Cancel();
+            using var cts = new CancellationTokenSource();
+            m_Cts = cts;
             TracingData tracingData;
             TracingWindowUtility.SetHidden(m_PlayModeLabelContainer, true);
             m_TimelineView.DisplayProgressBar();
@@ -422,8 +446,9 @@ namespace Unity.Netcode.Editor.Tracing.UI
             try
             {
                 await Task.Yield();
-                m_Data  = await TracingDataAccess.GetProcessedWorldsData(m_Cts.Token, m_TimelineView.SetProcessingProgress);
-                m_Cts.Token.ThrowIfCancellationRequested();
+                var data = await TracingDataAccess.GetProcessedWorldsData(cts.Token, m_TimelineView.SetProcessingProgress);
+                cts.Token.ThrowIfCancellationRequested();
+                m_Data = data;
 
                 if (m_Data == null)
                 {
@@ -436,10 +461,26 @@ namespace Unity.Netcode.Editor.Tracing.UI
                     ClientWorldData = m_Data.ClientWorldData,
                     ServerWorldData = m_Data.ServerWorldData
                 };
+
+                foreach (var view in m_DataObservers)
+                {
+                    await view.OnDataAvailable(tracingData);
+                    cts.Token.ThrowIfCancellationRequested();
+                    if (!m_SelectedFrameID.Equals(default))
+                    {
+                        await view.OnSelectedTickOrFrameChanged(new TracingSelectionChange
+                        {
+                            frameID = m_SelectedFrameID,
+                            tickID = m_SelectedTickID
+                        });
+                        cts.Token.ThrowIfCancellationRequested();
+                    }
+                }
             }
             catch (Exception e)
             {
-                ShowPlaymodeLabelState();
+                if (m_Cts == cts)
+                    ShowPlaymodeLabelState();
                 if (e is not OperationCanceledException)
                 {
                     Debug.LogError($"Error while processing trace data:");
@@ -447,21 +488,16 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 }
                 return;
             }
-
-            foreach (var view in m_DataObservers)
+            finally
             {
-                await view.OnDataAvailable(tracingData);
-                if (!m_SelectedFrameID.Equals(default))
-                {
-                    await view.OnSelectedTickOrFrameChanged(new TracingSelectionChange
-                    {
-                        frameID = m_SelectedFrameID,
-                        tickID = m_SelectedTickID
-                    });
-                }
+                if (m_Cts == cts)
+                    m_Cts = null;
             }
 
             TracingDisplayState.SetShowingTraces(true);
+            m_FilterPanel?.SetPresentDiffReasons(tracingData.ClientWorldData.DiffInfo.DiffReasonFlags);
+            if (TracingToolUserSettings.instance.FilterPanelVisibility == FilterPanelVisibility.AutoOpen)
+                SetFilterPanelVisible(true);
         }
 
         void ShowPlaymodeLabelState()
@@ -474,14 +510,17 @@ namespace Unity.Netcode.Editor.Tracing.UI
 
         void SetPlaymodeLabel()
         {
+            var hasTargets = TracingTargetStore.HasValidSelection();
+            TracingWindowUtility.SetHidden(m_SetTracingTargetButton, hasTargets);
+            if (!hasTargets)
+            {
+                m_PlayModeLabel.text = k_SetTracingTarget;
+                return;
+            }
+
             string text = "";
 
-
-            if (!EditorApplication.isPlaying && !TracingDataAccess.Config.Data.TracingTypesSelected() && !m_TracingSelectionHasBeenSetAtLeastOnce)
-            {
-                text = k_SetTracingTarget;
-            }
-            else if (!EditorApplication.isPlaying && TracingDataAccess.Config.Data.EnableTracing)
+            if (!EditorApplication.isPlaying && TracingDataAccess.Config.Data.EnableTracing)
             {
                 text = k_EnterPlayModeText;
             }
@@ -518,6 +557,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 view.Clear();
             }
 
+            m_FilterPanel?.SetPresentDiffReasons(default);
             TracingDisplayState.SetShowingTraces(false);
         }
 
@@ -529,7 +569,7 @@ namespace Unity.Netcode.Editor.Tracing.UI
             m_Data = null;
             await ClearAllViewsAsync();
             m_HasBeenCleared = true;
-            TracingRecordingTargets.CaptureFromConfig();
+            TracingTargetStore.CaptureRecording();
         }
 
         async Task ClearAllViewsAsync()
@@ -570,10 +610,17 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 m_Toolbar.OnReplayRenderingFrequencyChanged -= HandleReplayFrequencyChanged;
                 m_Toolbar.OnReplaySpeedChanged -= HandleReplaySpeedChanged;
                 m_Toolbar.OnPlaybackToggled -= HandlePlaybackToggled;
-                m_Toolbar.OnChangedValuesOnlyToggled -= OnChangedValuesOnlyToggled;
-                m_Toolbar.OnFuzzyDiffThresholdChanged -= OnFuzzyDiffThresholdChanged;
-                m_Toolbar.OnSelectedDiffReasonsChanged -= OnSelectedDiffReasonsChanged;
-                m_Toolbar.OnTracingTargetVisibilityChanged -= OnTracingTargetVisibilityChanged;
+                m_Toolbar.OnPanelToggleClicked -= OnPanelToggleClicked;
+            }
+
+            if (m_FilterPanel != null)
+            {
+                m_FilterPanel.OnFiltersChanged -= OnFiltersChanged;
+            }
+
+            if (m_TimelineView != null)
+            {
+                m_TimelineView.OnTracingSelectionChange -= OnTracingSelectionChanged;
             }
 
             if (m_SceneVisView != null)
@@ -583,21 +630,16 @@ namespace Unity.Netcode.Editor.Tracing.UI
                 m_SceneVisView.ReplayPausedAtSelection -= HandleSceneVisReplayPausedAtSelection;
             }
 
-            if (m_TimelineView != null)
-            {
-                m_TimelineView.OnTracingSelectionChange -= OnTracingSelectionChanged;
-            }
-
             EditorApplication.pauseStateChanged -= OnPauseStateChanged;
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
-            NetcodeTracingTargetSettings.OnSelectionChanged -= OnNetcodeSelectionChanged;
+            TracingTargetStore.Changed -= OnTargetsChanged;
             m_SelectedFrameID = default;
             m_SelectedTickID = default;
             m_Data = null;
-
             m_Cts?.Cancel();
-            m_Cts?.Dispose();
             m_Cts = null;
+
+            TracingDataAccess.Config.Data.EnableTracing = false;
         }
     }
 }

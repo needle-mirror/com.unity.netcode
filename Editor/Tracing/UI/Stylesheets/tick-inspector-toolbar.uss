@@ -1,18 +1,20 @@
 .tick-inspector__toolbar {
     flex-direction: row;
-    justify-content: space-between;
     border-color: var(--unity-colors-default-border);
     border-width: 1px;
-    padding-right: 4px;
     min-height: 20px;
 }
 
 .tick-inspector__toolbar__container {
     flex-direction: row-reverse;
+    justify-content: flex-end;
     height: 20px;
+    flex-shrink: 1;
+    overflow: hidden;
 }
 
 .tick-inspector__toolbar__frame {
+    flex-shrink: 0;
     padding-top: 3px;
     padding-left: 8px;
     padding-right: 28px;
@@ -22,6 +24,7 @@
 }
 
 .tick-inspector__toolbar__tick {
+    flex-shrink: 0;
     padding-top: 3px;
     padding-left: 28px;
     padding-right: 28px;
@@ -32,4 +35,7 @@
 .tick-inspector__toolbar__filter-status {
     padding-top: 3px;
     padding-left: 8px;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }

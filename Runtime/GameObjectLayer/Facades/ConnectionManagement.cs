@@ -1,5 +1,5 @@
 using System;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Entities;
 using UnityEngine;
 using Unity.Collections;

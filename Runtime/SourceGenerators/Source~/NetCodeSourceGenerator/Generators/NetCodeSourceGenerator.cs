@@ -93,7 +93,7 @@ namespace Unity.Netcode.Generators
             public List<SyntaxNode> Inputs;
             public List<SyntaxNode> Variants;
             public List<SyntaxNode> GhostBehaviours;
-            public List<SyntaxNode> Remotes;
+            public List<SyntaxNode> GameObjectRPCs;
         }
 
         public const string NETCODE_ADDITIONAL_FILE = ".NetCodeSourceGenerator.additionalfile";
@@ -168,7 +168,7 @@ namespace Unity.Netcode.Generators
             //Try to dispatch any unknown candidates to the right array by checking what interface the struct is implementing
             var receiver = (NetCodeSyntaxReceiver)executionContext.SyntaxReceiver;
             var candidates = ResolveCandidates(executionContext, receiver, diagnostic);
-            var totalCandidates = candidates.Rpcs.Count + candidates.Commands.Count + candidates.Components.Count + candidates.Variants.Count + candidates.Inputs.Count + candidates.GhostBehaviours.Count + candidates.Remotes.Count;
+            var totalCandidates = candidates.Rpcs.Count + candidates.Commands.Count + candidates.Components.Count + candidates.Variants.Count + candidates.Inputs.Count + candidates.GhostBehaviours.Count + candidates.GameObjectRPCs.Count;
             if (totalCandidates == 0)
                 return;
 
@@ -192,10 +192,10 @@ namespace Unity.Netcode.Generators
                 // Generate serializers for rpcs and commands
                 using(new Profiler.Auto("CommandsGeneration"))
                     CommandFactory.Generate(candidates.Commands, codeGenerationContext);
-                // Generate Remotes
-                using (new Profiler.Auto("RemotesGeneration"))
-                    RemotesFactory.Generate(candidates.Remotes, codeGenerationContext);
-                // Generate the RPCs we must do this after the remotes so the IRpcCommands for the remotes have been generated
+                // Generate GameObject RPCs
+                using (new Profiler.Auto("GameObjectRPCGeneration"))
+                    GameObjectRPCFactory.Generate(candidates.GameObjectRPCs, codeGenerationContext);
+                // Generate the RPCs we must do this after the GameObject RPCs so the IRpcCommands for the GameObject RPCs have been generated
                 using (new Profiler.Auto("RpcGeneration"))
                     RpcFactory.Generate(candidates.Rpcs, codeGenerationContext);
 
@@ -243,8 +243,8 @@ namespace Unity.Netcode.Generators
                 CodeGenerator.GhostFixedListContainer,
                 CodeGenerator.GhostFixedListCommandHelper,
                 CodeGenerator.GhostFixedListSnapshotHelpers,
-                CodeGenerator.RemoteSynchronization,
-                CodeGenerator.RemotesRegistrationSystem, 
+                CodeGenerator.RPCSynchronization,
+                CodeGenerator.RPCRegistrationSystem, 
             };
 
             List<TypeRegistryEntry> allFieldTemplates = new List<TypeRegistryEntry>(DefaultTypes.Registry);
@@ -275,40 +275,40 @@ namespace Unity.Netcode.Generators
                 Inputs = new List<SyntaxNode>(),
                 Variants = receiver.Variants,
                 GhostBehaviours = new List<SyntaxNode>(),
-                Remotes = receiver.Remotes,
+                GameObjectRPCs = receiver.RPCs,
             };
 
-            // check the remote candidates that are method nodes who have the remote attribute have the right one `Unity.Netcode.Remotes`
-            for (int i = candidates.Remotes.Count - 1; i >= 0; i--)
+            // check the GameObject RPC candidates that are method nodes who have the RPC attribute have the right one `Unity.Netcode.RPC`
+            for (int i = candidates.GameObjectRPCs.Count - 1; i >= 0; i--)
             {
-                var remote = candidates.Remotes[i];
+                var rpc = candidates.GameObjectRPCs[i];
                 bool keep = false;
 
-                if (remote is MethodDeclarationSyntax methodNode)
+                if (rpc is MethodDeclarationSyntax methodNode)
                 {
                     foreach (var list in methodNode.AttributeLists)
                     {
                         foreach (var a in list.Attributes)
                         {
                             var attr = a.Name.IsKind(SyntaxKind.QualifiedName) ? ((QualifiedNameSyntax)a.Name).Right : a.Name;
-                            if (attr.ToString() is "Remote" or "RemoteAttribute")
+                            if (attr.ToString() is "RPC" or "RPCAttribute")
                             {
-                                var symbolModel = executionContext.Compilation.GetSemanticModel(remote.SyntaxTree);
+                                var symbolModel = executionContext.Compilation.GetSemanticModel(rpc.SyntaxTree);
                                 var type = (symbolModel.GetSymbolInfo(attr).Symbol as IMethodSymbol)?.ContainingType;
-                                keep = type?.ToDisplayString() == "Unity.Netcode.RemoteAttribute";
+                                keep = type?.ToDisplayString() == "Unity.Netcode.RPCAttribute";
                             }
                         }
                     }
 
                     if (!keep)
                     {
-                        candidates.Remotes.RemoveAt(i);
+                        candidates.GameObjectRPCs.RemoveAt(i);
                     }
                 }                
             }
 
-            // all remotes are also RPCs
-            candidates.Rpcs.AddRange(candidates.Remotes);
+            // all GameObject RPCs are also RPCs
+            candidates.Rpcs.AddRange(candidates.GameObjectRPCs);
 
             foreach (var candidate in receiver.Candidates)
             {

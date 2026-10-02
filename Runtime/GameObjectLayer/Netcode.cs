@@ -1,8 +1,7 @@
 using System;
 using System.Collections.Generic;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst;
-using Unity.Collections;
 using Unity.Entities;
 using Unity.Jobs.LowLevel.Unsafe;
 using Unity.Netcode.NetcodeTime;
@@ -87,7 +86,7 @@ namespace Unity.Netcode
         /// <summary>
         /// Access the Remotes API
         /// </summary>
-        public static RemoteHandler Remote;
+        public static RPCHandler RPC;
 
         // GhostEntityMapping m_EntityMapping; // Needs to be unique to mimic entities integration. if we want to iterate over all entities in a world, we need a separate data structure tracking those
 
@@ -101,6 +100,46 @@ namespace Unity.Netcode
             {
                 Assert.IsTrue(Instance.m_ActiveWorld.ExistsAndIsCreated(), "Should only be called when netcode is initialized.");
                 return Instance.m_ActiveWorld.NetworkTime;
+            }
+        }
+
+        /// <inheritdoc cref="NetworkTime.InterpolationTick"/>
+        public static NetworkTick InterpolationTick
+        {
+            get
+            {
+                Assert.IsTrue(Instance.m_ActiveWorld.ExistsAndIsCreated(), "Should only be called when netcode is initialized.");
+                return Instance.m_ActiveWorld.NetworkTime.InterpolationTick;
+            }
+        }
+
+        /// <inheritdoc cref="NetworkTime.ServerTick"/>
+        public static NetworkTick Tick
+        {
+            get
+            {
+                Assert.IsTrue(Instance.m_ActiveWorld.ExistsAndIsCreated(), "Should only be called when netcode is initialized.");
+                return Instance.m_ActiveWorld.NetworkTime.ServerTick;
+            }
+        }
+
+        /// <inheritdoc cref="Unity.Netcode.ClientTickRate"/>
+        public static ClientTickRate ClientTickRate
+        {
+            get
+            {
+                Assert.IsTrue(Instance.m_ActiveWorld.ExistsAndIsCreated(), "Should only be called when netcode is initialized.");
+                return Instance.m_ActiveWorld.ClientTickRate;
+            }
+        }
+        
+        /// <inheritdoc cref="Unity.Netcode.ClientServerTickRate" path="/summary"/>
+        public static ClientServerTickRate ClientServerTickRate
+        {
+            get
+            {
+                Assert.IsTrue(Instance.m_ActiveWorld.ExistsAndIsCreated(), "Should only be called when netcode is initialized.");
+                return Instance.m_ActiveWorld.ClientServerTickRate;
             }
         }
 
@@ -160,15 +199,25 @@ namespace Unity.Netcode
         private static readonly SharedStatic<NetcodeUnmanaged> s_UnmanagedInstance = SharedStatic<NetcodeUnmanaged>.GetOrCreate<NetcodeUnmanaged, NetcodeUnmanaged>();
 
 #if UNITY_EDITOR
-        // entities bootstrapping happens in BeforeSceneLoad, we need Netcode to be initialized before that
-        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
-        public static void SetupStaticCallbacks()
+        /// <summary>
+        /// Register static callbacks in InitializeOnLoadMethod.
+        /// Some inspectors lazily initialize the Netcode instance.
+        /// We need to ensure the native collections always dispose, otherwise they will leak memory.
+        /// </summary>
+        [InitializeOnLoadMethod]
+        private static void SetupStaticCallbacks()
         {
             AssemblyReloadEvents.beforeAssemblyReload -= DisposeAfterEnterEditMode;
             AssemblyReloadEvents.beforeAssemblyReload += DisposeAfterEnterEditMode; // need to call this to dispose native allocations when we still know about them
             EditorApplication.playModeStateChanged -= EditorApplicationOnPlayModeStateChanged;
             EditorApplication.playModeStateChanged += EditorApplicationOnPlayModeStateChanged; // This needs to happen after playmode world are destroyed, so we can still access Netcode APIs in OnDestroy
+        }
 
+        // entities bootstrapping happens in BeforeSceneLoad, we need Netcode to be initialized before that.
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void SendGameObjectBridgeAnalytics()
+        {
+            SetupStaticCallbacks();
             if (EditorAnalytics.enabled)
             {
                 var analytics = new Analytics.GameObjectBridgeData
@@ -193,11 +242,22 @@ namespace Unity.Netcode
         internal static void DisposeAfterEnterEditMode()
         {
             if (s_Instance != null)
+            {
                 s_Instance.Dispose();
+            }
+            // The UnmanagedInstance can be initialized separately from the main instance
+            // Ensure that the Unmanaged data is disposed even if the instance was never created.
+            else if (s_UnmanagedInstance.Data.Initialized)
+            {
+                s_UnmanagedInstance.Data.Dispose();
+            }
             s_Instance = null;
         }
 
-        internal static void Reset()
+        /// <summary>
+        /// Recreate the Netcode class instance. Callbacks, prefabs and so on will be cleared.
+        /// </summary>
+        public static void Reset()
         {
             if (s_Instance != null)
                 s_Instance.Dispose();
@@ -224,7 +284,7 @@ namespace Unity.Netcode
             // BootstrapSceneOverrideManager = new BootstrapSceneOverrideManager();
             s_UnmanagedInstance.Data.TryInitialize();
 
-            Remote = new RemoteHandler();
+            RPC = new RPCHandler();
 
             InitializeWithAssets(); // TODO-release for now should be ok to call from here, but once entities changes bootstrap ordering, we'll need to move this to a new "after assets have loaded" place
             // for now bootstrapping happens here: BeforeSceneLoad (from https://docs.unity3d.com/ScriptReference/RuntimeInitializeOnLoadMethodAttribute.html)
@@ -233,8 +293,8 @@ namespace Unity.Netcode
         internal void InitializeWithAssets()
         {
             // Some initialization logic relies on resources being already loaded. Since Initialize can be called any time, we need to make sure to isolate those specific initialization steps else where.
-            // m_Config = NetCodeConfig.RuntimeTryFindSettings();
-            // if (m_Config == null) m_Config = NetCodeConfig.CreateNewGlobalInstance();
+            // m_Config = NetcodeConfig.RuntimeTryFindSettings();
+            // if (m_Config == null) m_Config = NetcodeConfig.CreateNewGlobalInstance();
             GhostBehaviourTypeManager.InitializeGhostBehaviourInfos();
 
             // BootstrapSceneOverrideManager.InitializeWithAssets();
@@ -290,7 +350,7 @@ namespace Unity.Netcode
             }
         }
 
-        // TODO-next@breakingChange move this to NetcodeWorldManager like in neutron?
+        // TODO-next@breakingChange move this to NetcodeWorldManager?
         // These seem trivial but they are overriden in NetcodeTestWorld so that they can be cleaned up automatically in tests
         internal virtual NetcodeWorld CreateServerWorld()
         {

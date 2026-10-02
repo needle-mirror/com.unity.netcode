@@ -20,13 +20,22 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         NativeList<FrameID> m_TestFrameIDs;
         readonly List<Action> m_Disposables = new();
 
+        string m_SettingsBackup;
+
         [SetUp]
         public void SetUp()
         {
+            // The play button seeds its replay frequency/speed from TracingToolUserSettings.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
+
             panelSize = new UnityEngine.Vector2(900, 500);
             m_Disposables.Clear();
             m_TracingToolbar = new TracingToolbarView();
             m_TracingToolbarElement = m_TracingToolbar.Create();
+            // The view reads the persisted tracing target selection on load; force a known non-empty one
+            // so the record/data-control gating is deterministic across machines.
+            m_TracingToolbar.SetTargetSummaryCounts(1, 1);
 
             m_PlaybackControls = m_TracingToolbarElement.Q<PlaybackControls>();
             m_TestFrameData = new NativeHashMap<FrameID, FrameData>(5, Allocator.Temp);
@@ -47,7 +56,11 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             m_PlaybackControls?.RemoveFromHierarchy();
             if (m_TestFrameData.IsCreated)
+            {
+                foreach (var pair in m_TestFrameData)
+                    pair.Value.Dispose();
                 m_TestFrameData.Dispose();
+            }
             if (m_TestFrameIDs.IsCreated)
                 m_TestFrameIDs.Dispose();
 
@@ -55,6 +68,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             m_PlaybackControls = null;
             m_TracingToolbarElement = null;
             m_TracingToolbar = null;
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
         void CreateTestFrameData()

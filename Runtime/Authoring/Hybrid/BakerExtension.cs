@@ -14,7 +14,7 @@ namespace Unity.Netcode.Hybrid
     }
 
     /// <summary>
-    /// A collection of extension utility methods for the <see cref="Baker{TAuthoringType}"/> used by NetCode during the baking process.
+    /// A collection of extension utility methods for the <see cref="Baker{TAuthoringType}"/> used by Netcode during the baking process.
     /// </summary>
     [MovedFrom(true, "Unity.NetCode.Hybrid")]
     public static class BakerExtensions

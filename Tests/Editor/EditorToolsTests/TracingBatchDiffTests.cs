@@ -171,6 +171,34 @@ namespace Tests.Editor
         }
 
         [Test]
+        public void ProcessDiff_StampsTickScopeReasons_OnEveryTickAggregate()
+        {
+            var clientTick = new TickData(k_TickDt * 0.5f, MakeTime(9, 1, 0.5f), TraceType.Default);
+            var serverTick = new TickData(k_TickDt, MakeTime(9, 1), TraceType.Default);
+            try
+            {
+                // Stands in for a system-level diff bubbled into the tick before the stamping runs.
+                clientTick.DiffInfo.AddDiff(default, 1, default, DiffInfo.DiffReasons.ComponentData, false);
+
+                clientTick.ProcessDiff(serverTick);
+
+                Assert.That(clientTick.DiffInfo.HasDiff, Is.True);
+                foreach (var kvp in clientTick.DiffInfo.AggregatesRO)
+                {
+                    Assert.That(kvp.Key.Reasons & DiffInfo.DiffReasons.PartialTick,
+                        Is.EqualTo(DiffInfo.DiffReasons.PartialTick),
+                        "every aggregate of a partial tick must carry PartialTick, so deselecting the tag "
+                        + "mutes the whole tick even from the frame/world roll-ups");
+                }
+            }
+            finally
+            {
+                clientTick.Dispose();
+                serverTick.Dispose();
+            }
+        }
+
+        [Test]
         public void NonBatchedServer_FlagsNothing()
         {
             // Server simulated tick 8 as a single step: no coverage window, nothing marked.

@@ -3,7 +3,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
     static class TickInspectorUssClasses
     {
         public const string Base = "tick-inspector";
-        public const string Toolbar = Base + "__toolbar";
         public const string TreeView = Base + "__tree-view";
         public const string TreeViewItem = Base + "__tree-view-item";
         public const string TreeViewItemLabel = TreeViewItem + "-label";
@@ -32,16 +31,13 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
         // The per-component misprediction/desync detail table (see MispredictionDetailTable).
         public const string MispredictionTable = Base + "__misprediction-table";
-        public const string MispredictionTableHeader = MispredictionTable + "-header";
-        public const string MispredictionTableRow = MispredictionTable + "-row";
-        public const string MispredictionTableColumn = MispredictionTable + "-column";
-        public const string MispredictionTableSideLabel = MispredictionTable + "-side-label";
-        public const string MispredictionTableCell = MispredictionTable + "-cell";
-        public const string MispredictionTableFields = MispredictionTable + "-fields";
         public const string MispredictionTableFieldLine = MispredictionTable + "-field-line";
 
         // Misprediction row
         public const string MispredictionRow = Base + "__misprediction-row";
+
+        // Full-width separator on the tree's header rows (system/ghost/component, not the table row).
+        public const string HeaderRow = Base + "__header-row";
 
         // Banding; applied to top-level lines only so both cells stripe identically.
         public const string MispredictionTableSpan = MispredictionTable + "-span";
@@ -50,9 +46,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         public const string MispredictionTablePunctuation = MispredictionTable + "-punctuation";
         public const string MispredictionTableField = MispredictionTable + "-field";
         public const string MispredictionTableFieldDiff = MispredictionTableField + "--diff";
-        public const string MispredictionTableFieldValueChanges = MispredictionTableField + "--value-change";
-
         public const string MispredictionTableFieldServerDiff = MispredictionTableField + "--server-diff";
+        public const string MispredictionTableFieldValueChanges = MispredictionTableField + "--value-change";
         public const string MispredictionTableFieldUnsupported = MispredictionTableField + "--unsupported";
         // The expand/collapse toggle placed before the field name on expandable rows.
         // Styled with "unity-foldout__toggle" to match the Editor's standard foldout look.

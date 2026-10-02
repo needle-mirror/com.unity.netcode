@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using Unity.Entities;
 using Unity.Netcode.Tracing;
 
 namespace Unity.Netcode.Editor.Tracing.UI
@@ -7,12 +5,6 @@ namespace Unity.Netcode.Editor.Tracing.UI
     // The active view filters of the tracing tool, evaluated against stored DiffAggregates. Shared by every view.
     internal class TracingViewFilters
     {
-        public HashSet<string> HiddenSystems = new();
-        public HashSet<string> HiddenComponents = new();
-
-        // The backend always traces GhostInstance, but it's only shown if selected by the user as a tracing target
-        public bool HideGhostInstance;
-
         public DiffInfo.DiffReasons EnabledDiffReasons = DiffInfo.AllDiffReasons;
         public bool ChangedValuesOnly;
 
@@ -42,26 +34,41 @@ namespace Unity.Netcode.Editor.Tracing.UI
             return false;
         }
 
+        DiffInfo.DiffReasons MutedTickReasons => DiffInfo.TickScopeReasons & ~EnabledDiffReasons;
+
         public bool PassesFilters(in DiffAggregate aggregate, float dataDiffAmount)
-            => (ApplyFuzzyThreshold(aggregate.Reasons, dataDiffAmount) & EnabledDiffReasons) != 0 && PassesTargetFilters(aggregate);
+        {
+            var reasons = ApplyFuzzyThreshold(aggregate.Reasons, dataDiffAmount);
+            if ((reasons & MutedTickReasons) != 0)
+                return false;
 
-        public bool IsComponentHidden(TypeIndex component)
-            => (HideGhostInstance && component == TypeManager.GetTypeIndex<GhostInstance>())
-               || HiddenComponents.Contains(TracingTargetNames.Component(component));
+            if (!IsUntargeted(aggregate))
+                reasons &= ~DiffInfo.TickScopeReasons;
+            return (reasons & EnabledDiffReasons) != 0 && PassesTargetFilters(aggregate);
+        }
 
-        public bool IsSystemHidden(string systemFullName) => HiddenSystems.Contains(systemFullName);
+        static bool IsUntargeted(in DiffAggregate aggregate)
+            => aggregate.System == default && aggregate.GhostId == DiffAggregate.InvalidGhostId && aggregate.Component == default;
+
+        public bool IsTickMuted(DiffInfo.DiffReasons tickReasons) => (tickReasons & MutedTickReasons) != 0;
+
+        public DiffInfo.DiffReasons EffectiveEnabledReasons(DiffInfo.DiffReasons tickReasons)
+            => IsTickMuted(tickReasons) ? DiffInfo.DiffReasons.Undefined : EnabledDiffReasons;
+
+        // Target visibility lives in the store, so every view agrees with the filter panel's eyes.
+        public bool IsTargetHidden(TracingTargetId target) => TracingTargetStore.IsHiddenInViews(target);
 
         // True when the aggregate survives the target filters (hidden systems/components, changed values only).
         bool PassesTargetFilters(in DiffAggregate aggregate)
         {
-            if (aggregate.System == default && aggregate.GhostId == DiffAggregate.InvalidGhostId && aggregate.Component == default)
+            if (IsUntargeted(aggregate))
                 return true;
 
             if (ChangedValuesOnly && !aggregate.HasValueChanged)
                 return false;
-            if (aggregate.Component != default && IsComponentHidden(aggregate.Component))
+            if (aggregate.Component != default && IsTargetHidden(TracingTargetId.Of(aggregate.Component)))
                 return false;
-            if (aggregate.System != default && IsSystemHidden(TracingTargetNames.System(aggregate.System)))
+            if (aggregate.System != default && IsTargetHidden(TracingTargetId.Of(aggregate.System)))
                 return false;
             return true;
         }

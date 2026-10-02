@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Immutable;
 using System.IO;
 using System.Threading;
 using Microsoft.CodeAnalysis;
@@ -13,10 +14,14 @@ namespace Unity.Netcode.Generators
     /// </summary>
     internal static class Helpers
     {
+        /// <summary>
+        /// Suffix of the file the compilation pipeline passes in so that we can get the absolute project path of the user project.
+        /// </summary>
+        private const string k_UnityAdditionalFileSuffix = ".UnityAdditionalFile.txt";
+
         static private ThreadLocal<string> s_OutputFolder;
         static private ThreadLocal<string> s_ProjectPath;
-        static private ThreadLocal<bool> s_IsUnity2021_OrNewer;
-        static private ThreadLocal<bool> s_SupportTemplatesFromAdditionalFiles;
+        static private ThreadLocal<string> s_OutputPath;
         static private ThreadLocal<bool> s_WriteLogToDisk;
         static private ThreadLocal<bool> s_CanWriteFiles;
         static private ThreadLocal<LoggingLevel> s_LogLevel;
@@ -97,39 +102,59 @@ namespace Unity.Netcode.Generators
         {
             s_OutputFolder = new ThreadLocal<string>(()=> Path.Combine("Temp", "NetcodeGenerated"));
             s_ProjectPath = new ThreadLocal<string>();
-            s_IsUnity2021_OrNewer = new ThreadLocal<bool>();
-            s_SupportTemplatesFromAdditionalFiles = new ThreadLocal<bool>();
+            s_OutputPath = new ThreadLocal<string>();
             s_WriteLogToDisk = new ThreadLocal<bool>();
             s_CanWriteFiles = new ThreadLocal<bool>();
             s_LogLevel = new ThreadLocal<LoggingLevel>();
         }
 
-        static public void SetupContext(GeneratorExecutionContext executionContext)
+        private static void DisableLogs()
+        {
+            WriteLogToDisk = false;
+            CanWriteFiles = false;
+        }
+
+        public static void SetupContext(GeneratorExecutionContext executionContext)
         {
             ProjectPath = null;
             //by default we allow both writing files and logs to disk. It is possible to change the behavior via
             //globalconfig
             CanWriteFiles = true;
             WriteLogToDisk = true;
-            if (executionContext.AdditionalFiles.Length > 0 && !string.IsNullOrEmpty(executionContext.AdditionalFiles[0].Path))
-                ProjectPath = executionContext.AdditionalFiles[0].GetText()?.ToString();
+            //The additional files are not ordered: the MSBuild pipeline declares the project path file as a plain
+            //item, so any other package's additional file can come first. Always resolve ours by name.
+            ProjectPath = FindProjectPathFromAdditionalFiles(executionContext.AdditionalFiles);
             //Parse global options and overrides default behaviour. They are used by both tests, and Editor (2021_OR_NEWER)
             ProjectPath = executionContext.GetOptionsString(GlobalOptions.ProjectPath, ProjectPath);
             OutputFolder = executionContext.GetOptionsString(GlobalOptions.OutputPath, OutputFolder);
 
-            //If the project path is not valid, for any reason, we can't write files and/or log to disk
+            // If the project path is not valid, for any reason, we can't write files and/or log to disk
             if (string.IsNullOrEmpty(ProjectPath))
             {
-                WriteLogToDisk = false;
-                CanWriteFiles = false;
                 Debug.LogWarning("Unable to setup/find the project path. Forcibly disable writing logs and files to disk");
+                DisableLogs();
+                s_OutputPath.Value = OutputFolder;
+                return;
             }
-            else
+
+            // Set up the output path
+            s_OutputPath.Value = Path.Combine(ProjectPath, OutputFolder);
+
+            // Try to create the directory to output to
+            try
             {
                 Directory.CreateDirectory(GetOutputPath());
-                CanWriteFiles = executionContext.GetOptionsFlag(GlobalOptions.WriteFilesToDisk, CanWriteFiles);
-                WriteLogToDisk = executionContext.GetOptionsFlag(GlobalOptions.WriteLogsToDisk, WriteLogToDisk);
             }
+            catch (Exception e)
+            {
+                Debug.LogWarning($"Unable to create the generator output folder '{GetOutputPath()}': {e.Message}. Forcibly disable writing logs and files to disk.");
+                DisableLogs();
+                return;
+            }
+
+            // Read the flags from GlobalConfig.
+            CanWriteFiles = executionContext.GetOptionsFlag(GlobalOptions.WriteFilesToDisk, CanWriteFiles);
+            WriteLogToDisk = executionContext.GetOptionsFlag(GlobalOptions.WriteLogsToDisk, true);
 
             //The default log level is info. User can customise that via debug config. Info level is very light right now.
             s_LogLevel.Value = LoggingLevel.Info;
@@ -142,19 +167,34 @@ namespace Unity.Netcode.Generators
             }
         }
 
-        public static string GetOutputPath()
+        private static string FindProjectPathFromAdditionalFiles(ImmutableArray<AdditionalText> additionalFiles)
         {
-            return Path.Combine(ProjectPath, OutputFolder);
+            foreach (var file in additionalFiles)
+            {
+                // Check if this file has the filename we're looking for.
+                if (string.IsNullOrEmpty(file.Path) || !file.Path.EndsWith(k_UnityAdditionalFileSuffix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                // Trim any trailing newlines.
+                var projectPath = file.GetText()?.ToString().TrimEnd('\r', '\n');
+
+                // Ensure the path is valid
+                if (string.IsNullOrEmpty(projectPath) || !Path.IsPathRooted(projectPath))
+                {
+                    continue;
+                }
+
+                return projectPath;
+            }
+
+            return null;
         }
 
-        // This path resolution is necessary for 2020.x where we need to resolve templates from packages
-        // and other folders.
-        private static string FindProjectFolderFromAdditionalFile(string folder)
+        public static string GetOutputPath()
         {
-            var index = folder.LastIndexOf("/Library/", StringComparison.Ordinal);
-            if(index < 0)
-                index = folder.LastIndexOf("\\Library\\", StringComparison.Ordinal);
-            return index > 0 ? folder.Substring(0, index) : null;
+            return s_OutputPath.Value;
         }
 
         public static ulong ComputeVariantHash(ITypeSymbol variantType, ITypeSymbol componentType)

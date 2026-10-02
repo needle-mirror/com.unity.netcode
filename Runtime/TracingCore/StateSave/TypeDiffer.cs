@@ -18,6 +18,7 @@ namespace Unity.Netcode.Tracing
         PortableFunctionPointer<DiffDelegate> m_DiffMethod;
         int m_FieldOffset;
         int m_MemCmpSize;
+        int m_TotalSize;
         // Math vectors expand into one diff unit per scalar; every other struct is a single unit.
         bool m_ExpandChildren;
 
@@ -100,6 +101,9 @@ namespace Unity.Netcode.Tracing
                 differ.m_FieldOffset = UnsafeUtility.GetFieldOffset(fieldInfo);
                 toReturn.m_PerFieldDiffers[i] = differ;
             }
+
+            if (isRoot)
+                toReturn.m_TotalSize = UnsafeUtility.SizeOf(managedType);
 
             return toReturn;
         }
@@ -203,6 +207,9 @@ namespace Unity.Netcode.Tracing
         [BurstCompile]
         public readonly unsafe float ProcessDiffAmount(byte* left, byte* right)
         {
+            if (m_TotalSize > 0 && UnsafeUtility.MemCmp(left, right, m_TotalSize) == 0)
+                return 0f;
+
             if (m_MemCmpSize > 0)
             {
                 return UnsafeUtility.MemCmp(left, right, m_MemCmpSize) != 0 ? float.PositiveInfinity : 0f;
@@ -229,6 +236,9 @@ namespace Unity.Netcode.Tracing
 
         public readonly unsafe ulong ProcessDiffPerField(byte* left, byte* right, float* diffAmountsByUnit)
         {
+            if (m_TotalSize > 0 && UnsafeUtility.MemCmp(left, right, m_TotalSize) == 0)
+                return 0UL;
+
             if (m_DiffMethod.Ptr.IsCreated || m_MemCmpSize > 0)
             {
                 var amount = ProcessDiffAmount(left, right);

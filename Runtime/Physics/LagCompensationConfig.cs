@@ -7,7 +7,7 @@ using UnityEngine.Scripting.APIUpdating;
 namespace Unity.Netcode
 {
     /// <summary>
-    /// Singleton entity that allow to configure the NetCode LagCompensation system.
+    /// Singleton entity that allow to configure the Netcode LagCompensation system.
     /// If the singleton does not exist the PhysicsWorldHistory system will not run.
     /// If you want to use PhysicsWorldHistory in a prediction system the config must
     /// exist in both client and server worlds, but in the client world HistorySize can

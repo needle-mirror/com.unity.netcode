@@ -3,7 +3,6 @@ using System.Collections;
 using System.Collections.Generic;
 using Unity.Burst;
 using Unity.Collections;
-using Unity.Collections.LowLevel.Unsafe;
 using Unity.Entities;
 using Unity.Jobs;
 using Unity.Netcode.LowLevel.StateSave;
@@ -24,6 +23,8 @@ namespace Unity.Netcode.Tracing
         public float tickDeltaTime;
         public NetworkTime networkTime;
         public float frameDeltaTime;
+        // Set by TraceEndFrameSystem if NetworkSnapshotAck advanced this frame.
+        public bool snapshotReceivedThisFrame;
         public SystemID SystemPairOverride { get; private set; } // special systems (like GhostUpdateSystem) should be diffed to other systems on the authority (like GhostSendSystem), not the previous one
         public WorldID.WorldType SystemPairOverrideWorld { get; private set; }
 
@@ -316,22 +317,17 @@ namespace Unity.Netcode.Tracing
             return m_AllTraces[FirstIndex()];
         }
 
-        public RawTracingStateSave Get(int index)
-        {
-            return m_AllTraces[index];
-        }
-
         // ring queue for unprocessedtraces, so have to have special enumerator for iterating all over them.
-        public unsafe struct UnprocessedTracesEnumerator : IEnumerator<RawTracingStateSave>
+        public struct UnprocessedTracesEnumerator : IEnumerator<RawTracingStateSave>
         {
             int currentIndex;
             int firstIndex; // loop's first index in the list
             int returnedCount;
             int capacity;
             int count;
-            UnprocessedTraces* traces;
+            NativeArray<RawTracingStateSave> traces;
 
-            public UnprocessedTracesEnumerator(int firstIndex, int count, int capacity, UnprocessedTraces* traces)
+            public UnprocessedTracesEnumerator(int firstIndex, int count, int capacity, NativeArray<RawTracingStateSave> traces)
             {
                 // IEnumerator starts with a MoveNext before getting the first element
                 currentIndex = this.firstIndex = firstIndex -1;
@@ -359,7 +355,7 @@ namespace Unity.Netcode.Tracing
                 returnedCount = 0;
             }
 
-            public RawTracingStateSave Current => (*traces).Get(currentIndex);
+            public RawTracingStateSave Current => traces[currentIndex];
 
             object IEnumerator.Current => Current;
 
@@ -385,9 +381,9 @@ namespace Unity.Netcode.Tracing
             return m_CurrentWriteIndex - 1;
         }
 
-        public unsafe IEnumerator<RawTracingStateSave> GetEnumerator()
+        public IEnumerator<RawTracingStateSave> GetEnumerator()
         {
-            return new UnprocessedTracesEnumerator(this.FirstIndex(), this.m_MaxTracesCount, this.m_MaxTracesCount, (UnprocessedTraces*)UnsafeUtility.AddressOf(ref this));
+            return new UnprocessedTracesEnumerator(this.FirstIndex(), this.m_MaxTracesCount, this.m_MaxTracesCount, m_AllTraces);
         }
 
         IEnumerator IEnumerable.GetEnumerator()

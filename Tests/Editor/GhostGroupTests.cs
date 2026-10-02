@@ -705,7 +705,7 @@ namespace Unity.Netcode.Tests
                 childChunksInspected++;
                 uint* snapshotIndex = childChunkState.GetSnapshotIndex();
                 int unackedSlotCount = 0;
-                for (int slot = 0; slot < GhostSystemConstants.SnapshotHistorySize; ++slot)
+                for (int slot = 0; slot < childChunkState.snapshotHistorySize; ++slot)
                 {
                     var slotTick = new NetworkTick { SerializedData = snapshotIndex[slot] };
                     if (!slotTick.IsValid) continue;

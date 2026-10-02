@@ -12,8 +12,8 @@
 
         <engine:VisualElement name="frame-selector-container" class="timeline__frame-selector__container">
             <engine:VisualElement class="timeline__frame-selector__label-container">
-                <engine:Label text="Highlights" />
-                <engine:Label text="Target Diff Range" class="timeline__frame-selector__label--small"/>
+                <engine:Label text="Highlights" class="timeline__highlights-label" />
+                <engine:Label text="Frame View" class="timeline__frame-view-label" />
             </engine:VisualElement>
 
             <engine:VisualElement class="timeline__frame-selector__slider-container">
@@ -25,9 +25,11 @@
 
         <engine:VisualElement name="tick-selector-container" class="timeline__tick-selector__container tracing-window--hidden">
             <engine:VisualElement class="timeline__tick-selector__label">
-                <engine:Label text="Client Side" />
+                <engine:Label text="Predicted Ticks" />
             </engine:VisualElement>
 
-            <engine:ToggleButtonGroup name="tick-selector" allow-empty-selection="true" class="timeline__tick-selector__button-group-container" />
+            <engine:ScrollView name="tick-selector-scroll" mode="Horizontal" class="timeline__tick-selector__scroll">
+                <engine:ToggleButtonGroup name="tick-selector" allow-empty-selection="true" class="timeline__tick-selector__button-group-container" />
+            </engine:ScrollView>
         </engine:VisualElement>
 </engine:UXML>

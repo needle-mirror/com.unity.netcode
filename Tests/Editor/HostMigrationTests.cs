@@ -838,12 +838,12 @@ namespace Unity.Netcode.Tests
                 DisconnectServerAndCreateNewServerWorld(testWorld, ref migrationData);
 
                 // Verify expected size and that the input component is missing
-                //   Unity.NetCode.GhostInstance - 12 bytes
-                //   Unity.NetCode.GhostOwner - 4 bytes
+                //   Unity.Netcode.GhostInstance - 12 bytes
+                //   Unity.Netcode.GhostOwner - 4 bytes
                 //   Unity.Transforms.LocalTransform - 32 bytes
                 //   Unity.Netcode.Tests.HostMigrationTests+SomeData - 152 bytes
-                //   Unity.NetCode.AutoCommandTarget - 1 bytes
-                //   Unity.NetCode.InputBufferData`1<Unity.Netcode.Tests.HMRemoteInput> - 320 (Should be skipped)
+                //   Unity.Netcode.AutoCommandTarget - 1 bytes
+                //   Unity.Netcode.InputBufferData`1<Unity.Netcode.Tests.HMRemoteInput> - 320 (Should be skipped)
                 using var hostMigrationDataQuery = testWorld.ServerWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<HostMigrationStorage>());
                 var hostMigrationData = hostMigrationDataQuery.ToComponentDataArray<HostMigrationStorage>(Allocator.Temp);
                 Assert.AreEqual(1, hostMigrationData.Length);

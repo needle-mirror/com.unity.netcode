@@ -1,4 +1,5 @@
 using Unity.Entities;
+using Unity.Netcode.PhysicsInternalAccess;
 using Unity.Netcode.NetcodeTime;
 using UnityEngine;
 
@@ -16,6 +17,7 @@ namespace Unity.Netcode
             var time = SystemAPI.GetSingleton<NetworkTime>();
             if (time.IsPartialTick)
                 return;
+
             // All of this is done as late as possible in the update loop to give time to other gameplay code to change this and still be saved
             // We save the simulation results all at once, without touching the rigidbody. PhysX is very delicate and sleep/velocity/etc state can change with simple position changes.
             foreach(var (dataRef, goTracker) in SystemAPI.Query<RefRW<GhostRigidbodyData>, GhostRigidbodyGameObjectTracker>().WithAll<Simulate, PredictedGhost>())
@@ -27,7 +29,7 @@ namespace Unity.Netcode
                 data.AngularVelocity = rigidbody.angularVelocity;
                 data.LinearVelocity = rigidbody.linearVelocity;
                 data.IsKinematic = rigidbody.isKinematic;
-                // data.WakeCounter = rigidbody.wakeCounter; // TODO-next@physicsSleepWake
+                data.WakeCounter = rigidbody.GetWakeCounterInternal();
                 data.IsSleeping = rigidbody.IsSleeping();
 
                 // We need to make sure we don't touch or reset the rigidbody after this, as the above is going to be used by debug rendering later in the frame.
@@ -37,7 +39,7 @@ namespace Unity.Netcode
             {
                 if (time.IsFinalPredictionTick)
                 {
-                    // at the end, we reset everyone to their original kinematic status. This way editor tooling reports the right state. This applies
+                    // at the end, we reset everyone to their gameplay driven kinematic status. This way editor tooling reports the right state. This applies
                     // to non-simulate entities as well.
                     foreach (var (rbData, goTracker) in SystemAPI.Query<GhostRigidbodyData, GhostRigidbodyGameObjectTracker>())
                     {

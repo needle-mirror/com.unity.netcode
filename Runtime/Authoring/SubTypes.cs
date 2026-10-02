@@ -13,7 +13,7 @@ namespace Unity.Netcode
     /// First: MS SourceGenerator are additive only. That means we cannot modify the syntaxtree, removing or adding nodes
     /// to it (not the way Analyzers does).
     /// To overcome that limitation, a possible solution to inject the enums literals into the assembly is to use a small
-    /// IL post processor instead. Because NetCode runtime assembly is re-imported every time a sub-type is added or removed,
+    /// IL post processor instead. Because Netcode runtime assembly is re-imported every time a sub-type is added or removed,
     /// the assumption was that the IL post-processing will then correctly modify the dll before any dependent dll is compiled.
     /// Although it does, and Unity.NetCode.dll contains the correct metadata, the ILPostProcessorRunner run at a later time
     /// and some dlls are not compile correctly (depend on timing). With further investigation it might be possible to address
@@ -41,7 +41,7 @@ namespace Unity.Netcode
         /// (see <see cref="MatrixScaleHelper"/>).
         /// Used by <see cref="PostTransformMatrix3DScaleVariant"/>.
         /// </summary>
-        /// <remarks>The integer value must match the SubType registered for float4x4 in the NetCode default type registry.</remarks>
+        /// <remarks>The integer value must match the SubType registered for float4x4 in the Netcode default type registry.</remarks>
         public const int PostTransformMatrixScale = int.MaxValue;
     }
 }

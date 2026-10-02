@@ -148,13 +148,13 @@ namespace Unity.Netcode
 
                 // Optim note: It'd be better to check that the user declared method is empty, but for now, checking if the method still has the parent empty implementation is good enough for most cases.
                 {
-                    sortOrder.HasPredictionUpdate = HasMethod(nameof(GhostBehaviour.PredictionUpdate), new Type[] { typeof(float) });
+                    sortOrder.HasPredictionUpdate = HasMethod(nameof(GhostBehaviour.PredictionUpdate), new Type[] { typeof(PredictionUpdateContext) });
                 }
                 {
-                    sortOrder.HasInputUpdate = HasMethod(nameof(GhostBehaviour.GatherInput), new Type[] { typeof(float) });
+                    sortOrder.HasInputUpdate = HasMethod(nameof(GhostBehaviour.PredictionGatherInput), new Type[] { typeof(PredictionGatherInputContext) });
                 }
                 {
-                    sortOrder.HasNetworkedFixedUpdate = HasMethod(nameof(GhostBehaviour.PredictedPhysicsUpdate), new Type[] { typeof(float) });
+                    sortOrder.HasNetworkedFixedUpdate = HasMethod(nameof(GhostBehaviour.PredictionPhysicsUpdate), new Type[] { typeof(PredictionPhysicsUpdateContext) });
                 }
                 {
                     sortOrder.HasStart = HasMethod("Start", new Type[] { }, includeNonPublic: true);

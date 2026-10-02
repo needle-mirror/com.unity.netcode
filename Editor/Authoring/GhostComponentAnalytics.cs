@@ -289,7 +289,7 @@ namespace Unity.Netcode.Editor
         public int SnapshotTargetSize;
         public int NumMainClientWorlds;
         public int NumServerWorlds;
-        // Number of NetCodeConfig assets in the project. Used to track how many projects still rely on the
+        // Number of NetcodeConfig assets in the project. Used to track how many projects still rely on the
         // (deprecated, RemovedAfter 6.8) ability to add multiple configs. >1 implies deprecated multi-config usage.
         // TODO (6.8): Once multiple configs are removed this should always report 1.
         public int NetCodeConfigCount;

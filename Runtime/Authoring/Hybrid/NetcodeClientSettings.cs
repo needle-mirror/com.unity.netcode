@@ -189,7 +189,7 @@ namespace Unity.Netcode.Hybrid
             targetS.AddToClassList("target-Settings");
 
             // PropertyField didn't seem to work here.
-            var field = new EnumField("NetCode Client Target", NetcodeClientSettings.instance.ClientTarget);
+            var field = new EnumField("Netcode Client Target", NetcodeClientSettings.instance.ClientTarget);
             field.tooltip = "Denotes whether or not Server data and logic is included in a client build (when making a client build). Doing so allows the client executable to self-host (i.e. \"Client Host\") a multiplayer game.";
             targetS.Add(field);
 

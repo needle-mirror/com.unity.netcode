@@ -1274,8 +1274,6 @@ namespace Unity.Netcode.Tests
                 $"Predicted ghost diverged from the authoritative snapshot by an unexpected amount (regime={regime}, alwaysRollbackAllGhosts={alwaysRollbackAllGhosts}, lowSendRate={lowSendRate}).");
         }
 
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-        // At history size 6 the server throttles snapshot send cadence (withholding sends until in-flight snapshots are acked), which breaks this test's prediction-ahead timing assumptions.
         [Test]
         [Description("Expect that MaxPredictAheadTimeMS a) caps the number of prediction ticks performed & b) adds some forced input latency.")]
         public void MaxPredictAheadTimeMS_Works([Values] bool alwaysRollbackAllGhosts)
@@ -1287,6 +1285,8 @@ namespace Unity.Netcode.Tests
             ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new PredictionTestConverter();
             var ghostConfig = ghostGameObject.AddComponent<GhostAuthoringComponent>();
             ghostConfig.DefaultGhostMode = GhostMode.Predicted;
+            // Pin history to max; the NETCODE_SNAPSHOT_HISTORY_SIZE_* defines would otherwise shift the send cadence.
+            ghostConfig.SnapshotHistorySize = GhostSystemConstants.MaxSnapshotHistorySize;
 
             const int one60HzTickMs = 17;
             testWorld.DriverSimulatedDelay = 150 - one60HzTickMs; // EACH WAY! Thus, adjusted to be a EstimatedRTT of ~300ms.
@@ -1339,7 +1339,6 @@ namespace Unity.Netcode.Tests
             Assert.That(client1NetTime.PredictedTickIndex, Is.GreaterThan(12)); // ~200ms + 1 for partial tick.
             Assert.That(client2NetTime.PredictedTickIndex, Is.GreaterThan((6*3)-3)); // ~300ms - 3 ticks for ForcedInputLatency.
         }
-#endif
 
         [DisableSingleWorldHostTest]
         public void HistoryBufferIsRollbackCorrectly([Values] bool alwaysRollbackAllGhosts, [Values(1, 20, 30, 40)] int ghostCount)

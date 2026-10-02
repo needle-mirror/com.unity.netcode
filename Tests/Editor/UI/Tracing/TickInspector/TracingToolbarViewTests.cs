@@ -7,6 +7,7 @@ using Unity.Collections;
 using UnityEditor;
 using UnityEngine.UIElements;
 using UnityEngine.UIElements.TestFramework;
+using Unity.Netcode.Editor.Tracing.UI.FilterPanel;
 using Unity.Netcode.Editor.Tracing.UI.TracingToolbar;
 using Unity.Netcode.Tracing;
 
@@ -16,6 +17,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
     {
         NativeHashMap<FrameID, FrameData> m_TestFrameData;
         NativeList<FrameID> m_TestFrameIDs;
+        readonly List<FrameData> m_CreatedFrameData = new();
         readonly List<Action> m_Disposables = new();
         TracingToolbarView m_ToolbarView;
         VisualElement m_ToolbarRoot;
@@ -28,13 +30,22 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
         VisualElement GetFrameFieldContainer() => m_ToolbarRoot.Q<VisualElement>(TracingToolbarView.k_FrameFieldContainer);
 
+        string m_SettingsBackup;
+
         [SetUp]
         public void Setup()
         {
+            // The toolbar's play button seeds its replay frequency/speed from TracingToolUserSettings.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
+
             panelSize = new UnityEngine.Vector2(900, 500);
             m_ToolbarView = new TracingToolbarView();
             m_ToolbarRoot = m_ToolbarView.Create();
             rootVisualElement.Add(m_ToolbarRoot);
+            // The view reads the persisted tracing target selection on load; force a known non-empty one
+            // so the record/data-control gating is deterministic across machines.
+            m_ToolbarView.SetTargetSummaryCounts(1, 1);
         }
 
         [Test]
@@ -121,17 +132,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             Assert.False(clearButton.enabledSelf, "Clear button should be disabled");
             Assert.False(playbackControls.enabledSelf, "Playback controls should be disabled");
             Assert.False(frameFieldContainer.enabledSelf, "Frame field container should be disabled");
-        }
-
-        [Test]
-        public void WhenPlayModeStateChanges_ToExitingEditMode_ThenHiddenClassIsRemoved()
-        {
-            Assert.True(m_ToolbarRoot.ClassListContains(TracingWindowUssClasses.Hidden), "Root should have Hidden class initially");
-
-            InvokePlayModeChanged(PlayModeStateChange.ExitingEditMode);
-            simulate.FrameUpdate();
-
-            Assert.False(m_ToolbarRoot.ClassListContains(TracingWindowUssClasses.Hidden), "Hidden class should be removed on ExitingEditMode");
         }
 
         [Test]
@@ -282,39 +282,57 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
         #endregion
 
-        #region SetHidden Tests
+        #region Visibility Tests
 
         [Test]
-        public void WhenSetHidden_ThenHiddenClassIsAddedAndRemoved()
+        public void EmptySelection_GraysOutRecordOnly()
         {
-            var toolbar = m_ToolbarRoot;
+            m_ToolbarView.SetTargetSummaryCounts(0, 0);
 
-            // Verify initial state
-            Assert.True(toolbar.ClassListContains(TracingWindowUssClasses.Hidden),
-                "Root should have Hidden class initially");
+            Assert.False(m_ToolbarRoot.ClassListContains(TracingWindowUssClasses.Hidden),
+                "The toolbar has no empty special case: it stays visible with no tracing targets");
+            Assert.False(GetEnableTracingButton().enabledSelf, "Recording needs a tracing target");
+            Assert.AreEqual(TracingToolbarView.k_TooltipSelectTargetFirst, GetEnableTracingButton().tooltip);
 
-            // Set visibility to hidden
-            m_ToolbarView.SetHidden(false);
+            m_ToolbarView.SetTargetSummaryCounts(1, 0);
+            Assert.False(GetEnableTracingButton().enabledSelf,
+                "A system alone is not enough: recording needs a system AND a component");
 
-            Assert.False(toolbar.ClassListContains(TracingWindowUssClasses.Hidden),
-                "Root should not have Hidden class after SetHidden(false)");
+            m_ToolbarView.SetTargetSummaryCounts(0, 1);
+            Assert.False(GetEnableTracingButton().enabledSelf,
+                "A component alone is not enough: recording needs a system AND a component");
+
+            m_ToolbarView.SetTargetSummaryCounts(1, 1);
+            Assert.True(GetEnableTracingButton().enabledSelf,
+                "One system and one component re-enable recording");
+            Assert.AreEqual(TracingToolbarView.k_TooltipRecord, GetEnableTracingButton().tooltip);
         }
 
         [Test]
-        public void WhenSetHidden_ToVisible_ThenHiddenClassIsRemoved()
+        public async Task EmptySelection_KeepsDataControlsWhileTracesAreShown()
         {
-            var toolbar = m_ToolbarRoot;
+            await m_ToolbarView.OnDataAvailable(CreateTestFrameData());
+            Assert.True(GetPlaybackControls().enabledSelf, "Displayed traces enable the data controls");
 
-            // Start hidden
-            m_ToolbarView.SetHidden(true);
-            Assert.True(toolbar.ClassListContains(TracingWindowUssClasses.Hidden),
-                "Root should have Hidden class");
+            m_ToolbarView.SetTargetSummaryCounts(0, 0);
 
-            // Set visible
-            m_ToolbarView.SetHidden(false);
+            Assert.True(GetPlaybackControls().enabledSelf,
+                "Deselecting every target must not gray out navigation over the displayed traces");
+            Assert.True(GetFrameFieldContainer().enabledSelf);
+            Assert.True(GetClearButton().enabledSelf);
+        }
 
-            Assert.False(toolbar.ClassListContains(TracingWindowUssClasses.Hidden),
-                "Root should not have Hidden class after SetHidden(false)");
+        [Test]
+        public async Task EmptySelection_DataControlsEnableWhenDataArrives()
+        {
+            m_ToolbarView.SetTargetSummaryCounts(0, 0);
+
+            await m_ToolbarView.OnDataAvailable(CreateTestFrameData());
+
+            Assert.True(GetPlaybackControls().enabledSelf,
+                "The data controls follow the traces on display, whatever the selection");
+            Assert.True(GetFrameFieldContainer().enabledSelf);
+            Assert.True(GetClearButton().enabledSelf);
         }
 
         #endregion
@@ -479,7 +497,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         #region Clear() with Tracing Enabled Tests
 
         [Test]
-        public async Task WhenClear_AndTracingIsEnabled_ThenToolbarComponentsShouldDisable()
+        public async Task WhenClear_AndTracingIsEnabled_ThenToolbarComponentsDisableAndReleaseTheCapture()
         {
             var data = CreateTestFrameData();
 
@@ -506,6 +524,15 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             Assert.AreEqual("/0", frameLabel.text, "Frame label should be reset to '/0'");
             Assert.False(playbackControls.enabledSelf, "Playback controls should be disabled");
 
+            // The window frees the cleared capture right after Clear(), so re-filtering must not walk it anymore
+            var readsCapture = false;
+            playbackControls.SetDiffVisibilityResolver(diffInfo =>
+            {
+                readsCapture = true;
+                return diffInfo.HasDiff;
+            });
+            Assert.False(readsCapture, "Playback controls should release the cleared capture");
+
             m_TestFrameData.Dispose();
             m_TestFrameIDs.Dispose();
         }
@@ -526,33 +553,35 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         }
 
         [Test]
-        public void WhenPlayModeStateChanges_ToEnteredPlayModeAndTracingEnabled_ThenTracingTargetFilterShouldBeEnabled()
+        public void WhenPlayModeStateChanges_ToEnteredPlayModeAndTracingDisabled_ThenFilterPanelShouldBeEnabled()
         {
-            var tracingTargetFilter = m_ToolbarRoot.Q<TracingTargetFilter>();
+            var filterPanel = new TracingFilterPanel();
+            m_ToolbarView.FilterPanel = filterPanel;
             // Ensure initial state
-            tracingTargetFilter.SetEnabled(false);
-            Assert.False(tracingTargetFilter.enabledSelf, "TracingTargetFilter should be disabled initially");
+            filterPanel.SetEnabled(false);
+            Assert.False(filterPanel.enabledSelf, "The filter panel should be disabled initially");
 
             TracingDataAccess.Config.Data.EnableTracing = false;
             InvokePlayModeChanged(PlayModeStateChange.EnteredPlayMode);
             simulate.FrameUpdate();
 
-            Assert.True(tracingTargetFilter.enabledSelf, "TracingTargetFilter should be enabled on EnteredPlayMode");
+            Assert.True(filterPanel.enabledSelf, "The filter panel should be enabled on EnteredPlayMode");
         }
 
         [Test]
-        public void WhenPlayModeStateChanges_ToEnteredPlayModeAndTracingEnabled_ThenTracingTargetFilterShouldRemainDisabled()
+        public void WhenPlayModeStateChanges_ToEnteredPlayModeAndTracingEnabled_ThenFilterPanelShouldRemainDisabled()
         {
-            var tracingTargetFilter = m_ToolbarRoot.Q<TracingTargetFilter>();
+            var filterPanel = new TracingFilterPanel();
+            m_ToolbarView.FilterPanel = filterPanel;
             // Ensure initial state
-            tracingTargetFilter.SetEnabled(false);
-            Assert.False(tracingTargetFilter.enabledSelf, "TracingTargetFilter should be disabled initially");
+            filterPanel.SetEnabled(false);
+            Assert.False(filterPanel.enabledSelf, "The filter panel should be disabled initially");
 
             SetTracingEnabled(true);
             InvokePlayModeChanged(PlayModeStateChange.EnteredPlayMode);
             simulate.FrameUpdate();
 
-            Assert.False(tracingTargetFilter.enabledSelf, "TracingTargetFilter should be disabled on EnteredPlayMode");
+            Assert.False(filterPanel.enabledSelf, "The filter panel should be disabled on EnteredPlayMode");
         }
 
 
@@ -725,9 +754,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             }
             m_Disposables.Clear();
 
+            foreach (var frameData in m_CreatedFrameData)
+                frameData.Dispose();
+            m_CreatedFrameData.Clear();
+
             TracingDataAccess.Config.Data.EnableTracing = false;
             TracingDataAccess.IsProcessed = false;
             m_ToolbarView?.Dispose();
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
         // Sets the private m_TracingEnabled field on the view via reflection.
@@ -810,6 +844,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
                 }
 
                 m_TestFrameData.Add(frameID, frameData);
+                m_CreatedFrameData.Add(frameData);
             }
 
             return new TracingData()
@@ -822,65 +857,44 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             };
         }
 
-        #region TracingTargetVisibilityChanged Event Tests
         [Test]
-        public void TracingTargetFilter_OnVisibilityChanged_IsInvokedThroughToolbarEvent()
+        public void PanelToggle_Click_RaisesOnPanelToggleClicked()
         {
-            Assert.IsNotNull(m_ToolbarRoot.Q<TracingTargetFilter>(), "TracingTargetFilter should exist in toolbar");
+            var toggleButton = m_ToolbarRoot.Q<Button>(TracingToolbarView.k_PanelToggle);
+            Assert.IsNotNull(toggleButton, "The sidepanel toggle should exist in the toolbar");
 
-            void OnVisibilityChanged(HashSet<string> _, HashSet<string> __)
-            {
-                // Event received
-            }
+            var clicks = 0;
+            void OnToggleClicked() => clicks++;
+            m_ToolbarView.OnPanelToggleClicked += OnToggleClicked;
+            m_Disposables.Add(() => m_ToolbarView.OnPanelToggleClicked -= OnToggleClicked);
 
-            // Subscribe to the toolbar's visibility changed event
-            m_ToolbarView.OnTracingTargetVisibilityChanged += OnVisibilityChanged;
-            m_Disposables.Add(() => m_ToolbarView.OnTracingTargetVisibilityChanged -= OnVisibilityChanged);
+            simulate.FrameUpdate();
+            simulate.Click(toggleButton);
 
-            Assert.Pass("OnTracingTargetVisibilityChanged event is properly defined");
+            Assert.AreEqual(1, clicks, "Clicking the toolbar button must reach the window's handler");
         }
 
         [Test]
-        public void TracingTargetFilter_OnVisibilityChanged_ProvidesCorrectSeparation()
+        public void SetPanelToggleActive_TogglesTheActiveClassOnTheButton()
         {
-            // This test verifies that the new event signature passes separate system and component type collections
-            Assert.IsNotNull(m_ToolbarRoot.Q<TracingTargetFilter>(), "TracingTargetFilter should exist in toolbar");
+            var toggleButton = m_ToolbarRoot.Q<Button>(TracingToolbarView.k_PanelToggle);
 
-            void OnVisibilityChanged(HashSet<string> hiddenSystems, HashSet<string> hiddenComponents)
-            {
-                Assert.IsInstanceOf<HashSet<string>>(hiddenSystems, "First parameter should be HashSet<string> for systems");
-                Assert.IsInstanceOf<HashSet<string>>(hiddenComponents, "Second parameter should be HashSet<string> for components");
-            }
+            m_ToolbarView.SetPanelToggleActive(true);
+            Assert.IsTrue(toggleButton.ClassListContains(TracingToolbarUssClasses.PanelToggleActive),
+                "The button must light up while the panel is open");
 
-            m_ToolbarView.OnTracingTargetVisibilityChanged += OnVisibilityChanged;
-            m_Disposables.Add(() => m_ToolbarView.OnTracingTargetVisibilityChanged -= OnVisibilityChanged);
-
-            Assert.Pass("Event signature properly separates system and component types");
+            m_ToolbarView.SetPanelToggleActive(false);
+            Assert.IsFalse(toggleButton.ClassListContains(TracingToolbarUssClasses.PanelToggleActive),
+                "The button must dim when the panel is collapsed");
         }
 
         [Test]
-        public void TracingTargetFilter_MultipleSubscribers_ReceiveVisibilityChanges()
+        public void SetTargetSummaryCounts_UpdatesBothCountLabels()
         {
-            void OnVisibilityChanged1(HashSet<string> _, HashSet<string> __)
-            {
-                // Subscriber 1
-            }
+            m_ToolbarView.SetTargetSummaryCounts(3, 10);
 
-            void OnVisibilityChanged2(HashSet<string> _, HashSet<string> __)
-            {
-                // Subscriber 2
-            }
-
-            m_ToolbarView.OnTracingTargetVisibilityChanged += OnVisibilityChanged1;
-            m_ToolbarView.OnTracingTargetVisibilityChanged += OnVisibilityChanged2;
-            m_Disposables.Add(() =>
-            {
-                m_ToolbarView.OnTracingTargetVisibilityChanged -= OnVisibilityChanged1;
-                m_ToolbarView.OnTracingTargetVisibilityChanged -= OnVisibilityChanged2;
-            });
-
-            Assert.Pass("Multiple subscribers can be registered to OnTracingTargetVisibilityChanged");
+            Assert.AreEqual("3", m_ToolbarRoot.Q<Label>(TracingToolbarView.k_TargetSummarySystemCount).text);
+            Assert.AreEqual("10", m_ToolbarRoot.Q<Label>(TracingToolbarView.k_TargetSummaryComponentCount).text);
         }
-        #endregion
     }
 }

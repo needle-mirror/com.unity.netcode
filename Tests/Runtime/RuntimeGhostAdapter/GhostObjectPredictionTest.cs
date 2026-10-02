@@ -220,8 +220,6 @@ namespace Unity.Netcode.Tests
             Assert.AreEqual(30+4, clientYesNo.SomeGhostField.Value);
         }
 
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-        // At history size 6 the server throttles snapshot send cadence (withholding sends until in-flight snapshots are acked), so fewer snapshots arrive and the expected prediction-replay counts below no longer hold.
         [Test(Description = "make sure that enabling a GhostBehaviour mid replay does indeed reenable its prediction update (and that it doesn't stay stuck disabled)")]
         public async Task TestEnableDisable_GhostBehaviour_DifferentTick_SameFrame()
         {
@@ -231,8 +229,8 @@ namespace Unity.Netcode.Tests
 
             await testWorld.ConnectAsync(enableGhostReplication: true, maxSteps: 100);
 
-            // 2 GhostBehaviour each with a PredictionUpdate
-            var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("PredHelper", autoRegister: true);
+            // 2 GhostBehaviour each with a PredictionUpdate. Pin history to max; the NETCODE_SNAPSHOT_HISTORY_SIZE_* defines would otherwise shift the send cadence.
+            var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("PredHelper", autoRegister: true, snapshotHistorySize: (byte)GhostSystemConstants.MaxSnapshotHistorySize);
 
             var server1 = GameObject.Instantiate(prefab);
             await testWorld.TickMultipleAsync(30);
@@ -257,7 +255,6 @@ namespace Unity.Netcode.Tests
             Assert.AreEqual(18, client1.SomeGhostField.Value, "sanity check failed, not getting the expected number of ticks");
             Assert.AreEqual(15, client2.SomeGhostField.Value);
         }
-#endif
 
         [Test]
         public async Task PredictionUpdateRespectScriptExecutionOrder()
@@ -386,8 +383,22 @@ namespace Unity.Netcode.Tests
             void OnServerHelperOnOnPredictionEvent(GameObject o)
             {
                 var helper = o.GetComponent<PredictionCallbackHelper>();
-                var networkTime = helper.Ghost.World.EntityManager.CreateEntityQuery(typeof(NetworkTime)).GetSingleton<NetworkTime>();
-                Assert.AreEqual(networkTime.ServerTick, Netcode.Time.ServerTick);
+                var em = helper.Ghost.World.EntityManager;
+                var networkTime = em.CreateEntityQuery(typeof(NetworkTime)).GetSingleton<NetworkTime>();
+                if (!em.CreateEntityQuery(typeof(ClientTickRate))
+                        .TryGetSingleton<ClientTickRate>(out var clientTickRate))
+                {
+                    clientTickRate = NetcodeConfig.Global.ClientTickRate;
+                }
+                if (!em.CreateEntityQuery(typeof(ClientServerTickRate))
+                        .TryGetSingleton<ClientServerTickRate>(out var clientServerTickRate))
+                {
+                    clientServerTickRate = NetcodeConfig.Global.ClientServerTickRate;
+                }                Assert.AreEqual(networkTime.ServerTick, Netcode.Time.ServerTick);
+                Assert.AreEqual(networkTime.ServerTick, Netcode.Tick);
+                Assert.AreEqual(networkTime.InterpolationTick, Netcode.InterpolationTick);
+                Assert.AreEqual(clientTickRate, Netcode.ClientTickRate);
+                Assert.AreEqual(clientServerTickRate, Netcode.ClientServerTickRate);
                 Assert.AreEqual(networkTime.IsInPredictionLoop, Netcode.Time.IsInPredictionLoop);
             }
 

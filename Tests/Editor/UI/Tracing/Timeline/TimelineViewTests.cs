@@ -49,7 +49,7 @@ namespace Tests.Editor.UI.Tracing.Timeline
         // Creates minimal TracingData with the given frame range. Caller is responsible for disposing.
         // Frame diffs are recorded as ComponentData aggregates; withValueChanges controls their
         // HasValueChanged bit (what the ViewChangedValues filter keys on).
-        static TracingData CreateTracingData(int firstFrame, int lastFrame, bool withTicks = false, bool withFrameDiffs = false, bool withValueChanges = false)
+        static TracingData CreateTracingData(int firstFrame, int lastFrame, bool withTicks = false, bool withFrameDiffs = false, bool withValueChanges = false, bool withSnapshotFrames = false)
         {
             var clientWorldData = new WorldData(Allocator.Persistent);
             var serverWorldData = new WorldData(Allocator.Persistent);
@@ -58,13 +58,16 @@ namespace Tests.Editor.UI.Tracing.Timeline
             {
                 var frameId = new FrameID { value = f };
                 var frameData = new FrameData(0.016f);
+                // withSnapshotFrames marks even frames as having received a snapshot.
+                frameData.ReceivedSnapshot = withSnapshotFrames && f % 2 == 0;
                 if (withFrameDiffs && f % 2 == 0)
                 {
                     frameData.DiffInfo.AddDiff(new DiffAggregate
                     {
                         System = Unity.Entities.TypeManager.GetSystemTypeIndex<Unity.Entities.SimulationSystemGroup>(),
                         GhostId = DiffAggregate.InvalidGhostId,
-                        Component = Unity.Entities.TypeManager.GetTypeIndex<GhostInstance>(),
+                        // A plain component: GhostInstance is only shown in the views while selected as a target.
+                        Component = Unity.Entities.TypeManager.GetTypeIndex<GhostOwner>(),
                         Reasons = DiffInfo.DiffReasons.ComponentData,
                         HasValueChanged = withValueChanges,
                     });
@@ -106,18 +109,6 @@ namespace Tests.Editor.UI.Tracing.Timeline
         }
 
         [Test]
-        public void Create_FrameSliderLabelLine2HasCorrectText()
-        {
-            var view = CreateAndAddView();
-
-            var label = rootVisualElement.Q<Label>(className: TimelineUssClasses.FrameSelectorLabelSmall);
-            Assert.That(label, Is.Not.Null);
-            Assert.That(label.text, Is.EqualTo("Target Diff Range"));
-
-            view.Dispose();
-        }
-
-        [Test]
         public async Task OnDataAvailable_SetsFrameSliderLowValue()
         {
             var data = CreateTracingData(firstFrame: 5, lastFrame: 20);
@@ -148,6 +139,38 @@ namespace Tests.Editor.UI.Tracing.Timeline
 
                 Assert.That(rangeSlider.minValue, Is.EqualTo(5f));
                 Assert.That(rangeSlider.maxValue, Is.EqualTo(9f));
+            });
+        }
+
+        [Test]
+        public async Task OnDataAvailable_AddsTheProfilerStyleBandTags()
+        {
+            var data = CreateTracingData(firstFrame: 0, lastFrame: 5);
+            await WrapWithTryCatch(data, async (view) =>
+            {
+                await view.OnDataAvailable(data);
+
+                var rulerTag = rootVisualElement.Q<Label>(className: TimelineUssClasses.FrameSelectorRulerTag);
+                Assert.That(rulerTag, Is.Not.Null, "The ruler must carry its profiler-style Frame tag");
+                Assert.That(rulerTag.text, Is.EqualTo(TimelineView.k_RulerFrameTagText));
+
+                var snapshotTag = rootVisualElement.Q<Label>(className: TimelineUssClasses.FrameSelectorSnapshotTag);
+                Assert.That(snapshotTag, Is.Not.Null, "The snapshot band must carry its profiler-style Snapshot tag");
+                Assert.That(snapshotTag.text, Is.EqualTo(TimelineView.k_SnapshotTagText));
+            });
+        }
+
+        [Test]
+        public async Task OnDataAvailable_AddsSnapshotMarkersOnlyForFramesThatReceivedSnapshots()
+        {
+            var data = CreateTracingData(firstFrame: 0, lastFrame: 8, withSnapshotFrames: true);
+            await WrapWithTryCatch(data, async (view) =>
+            {
+                await view.OnDataAvailable(data);
+
+                var markers = rootVisualElement.Query(className: TimelineUssClasses.FrameSelectorSnapshotMarker).ToList();
+                // The initial window shows frames [0, 2]; frames 0 and 2 received a snapshot.
+                Assert.That(markers.Count, Is.EqualTo(2));
             });
         }
 

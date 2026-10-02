@@ -19,8 +19,8 @@ namespace Unity.Netcode.Generators
         public const string GhostFixedListContainer = "NetCode.GhostFixedListContainer.cs";
         public const string GhostFixedListCommandHelper = "NetCode.GhostFixedListCommandHelper.cs";
         public const string GhostFixedListSnapshotHelpers = "NetCode.GhostFixedListSnapshotHelpers.cs";
-        public const string RemoteSynchronization = "NetCode.RemoteStructSerializer.cs";
-        public const string RemotesRegistrationSystem = "NetCode.RemoteStructSerializerRegistrationSystem.cs";
+        public const string RPCSynchronization = "NetCode.RPCStructSerializer.cs";
+        public const string RPCRegistrationSystem = "NetCode.RPCStructSerializerRegistrationSystem.cs";
         const string k_GlobalPrefix = "global::";
 
         //Namespace generation can be a little tricky.
@@ -428,10 +428,15 @@ namespace Unity.Netcode.Generators
 
             // Start setting up generated file
             // We won't use a template for this and will just compose the file's text here.
-            string namespaceLine = $"namespace {behaviourNamespace}";
-            if (string.IsNullOrEmpty(behaviourNamespace.ToString()))
+            // Roslyn renders the global namespace as "<global namespace>", which is not valid C#. A GhostBehaviour
+            // declared outside any namespace must have its partial class emitted at the top level of the
+            // file, without a namespace block, otherwise the partial never merges with the user's class
+            string namespaceOpen = "";
+            string namespaceClose = "";
+            if (!behaviourNamespace.IsGlobalNamespace)
             {
-                namespaceLine = "";
+                namespaceOpen = $"namespace {behaviourNamespace.ToDisplayString()}\n{{";
+                namespaceClose = "}";
             }
 
             // A GhostField (type) can be declared with GhostFieldAttribute settings (e.g. Quantization). Generating the GhostField parameters here from user's code
@@ -470,6 +475,7 @@ namespace Unity.Netcode.Generators
             string initializeBlock = "// Generated Components Fields\n";
             string generateComponentsBlock = "";
             string getGeneratedTypesBlock = "// Generated Components Fields\n";
+            string teardownBlock = "// Generated Components Fields\n";
             List<string> allGeneratedComponentName = new();
             foreach (IFieldSymbol netVarField in netVarFields)
             {
@@ -490,11 +496,13 @@ namespace Unity.Netcode.Generators
             [FieldOffset(0)] [GhostField({GetGhostFieldConfig(netVarField, model)})] public {generatedComponentInnerType} m_Value;
         }}
 ";
-                initializeBlock += $"{userFieldName}.Initialize(World, Entity, ComponentType.ReadWrite<{generatedComponentName}>(), withInitialValue);\n";
+                initializeBlock += $"InitializeGhostField(ref {userFieldName}, ComponentType.ReadWrite<{generatedComponentName}>(), withInitialValue);\n";
+                teardownBlock += $"TearDownGhostField(ref {userFieldName});\n";
                 getGeneratedTypesBlock += $"yield return ComponentType.ReadWrite<{generatedComponentName}>();\n";
             }
 
             initializeBlock += "// Bridge Fields\n";
+            teardownBlock += "// Bridge Fields\n";
             getGeneratedTypesBlock += "// Bridge Fields\n";
             foreach (var netVarBridgeField in netVarBridgeFields)
             {
@@ -504,7 +512,8 @@ namespace Unity.Netcode.Generators
                 var componentInnerType = Roslyn.Extensions.GetGlobalQualifiedTypeName(netVarGenericType);
 
                 // generating blocks
-                initializeBlock += $"{userFieldName}.Initialize(World, Entity, withInitialValue);\n";
+                initializeBlock += $"InitializeComponentRef(ref {userFieldName}, withInitialValue);\n";
+                teardownBlock += $"TearDownComponentRef(ref {userFieldName});\n";
                 getGeneratedTypesBlock += $"yield return ComponentType.ReadWrite<{componentInnerType}>();\n";
 
                 if (netVarGenericType.AllInterfaces.Contains(inputInterfaceType))
@@ -523,8 +532,7 @@ using Unity.Netcode;
 using UnityEngine;
 
 // Generated
-{namespaceLine}
-{{
+{namespaceOpen}
     {targetClassAccessModifier} partial class {behaviourName}
     {{
         {generateComponentsBlock}
@@ -537,15 +545,21 @@ using UnityEngine;
         protected override void InitializeRuntimeGameObject(bool withInitialValue)
         {{
             base.InitializeRuntimeGameObject(withInitialValue);
-            var Entity = this.Ghost.Entity;
-            var World = this.Ghost.World;
 
             // Initialize all net vars
             {initializeBlock}
         }}
+
+        protected override void TearDownRuntimeGameObject()
+        {{
+            base.TearDownRuntimeGameObject();
+
+            // Tear down all net vars
+            {teardownBlock}
+        }}
     }}
-}}
-                ";
+{namespaceClose}
+";
 
             {
                 // Build the newly created ghost components structs, so we can generate serializers for them
@@ -933,11 +947,11 @@ using UnityEngine;
             }
         }
 
-        public static void GenerateRemote(Context context, TypeInformation typeTree)
+        public static void GenerateRPC(Context context, TypeInformation typeTree)
         {
             using (new Profiler.Auto("CodeGen"))
             {
-                var generator = new RemotesCodeGen(context);
+                var generator = new RPCCodeGen(context);
                 generator.Generate(context, typeTree);
             }
         }
@@ -996,7 +1010,7 @@ using UnityEngine;
             //But from maintainability perspective and handling, it will be MUCH easier to add custom types and make checks consistently across-assemblies.
             //The struct name is like MyType_FixedListFieldName_ArgumentTypeName
             //TODO: optimize this be unique per type, not per field and type. Too much code bloat and duplication
-            string elementHelperPrefix = $"_{argumentContainer.TypeInformation.Description.GetHashCode():x}_{argumentContainer.TypeInformation.TypeFullName}".Replace('+','.').Replace('.', '_');
+            string elementHelperPrefix = $"_{argumentContainer.TypeInformation.Description.GetStableHash():x}_{argumentContainer.TypeInformation.TypeFullName}".Replace('+','.').Replace('.', '_');
             string elementTypeName;
             //if the type is struct we need an extra struct that holds the element in snapshot format
             //we also need to generate a ghost serializer for that struct that provide:
@@ -1057,7 +1071,7 @@ using UnityEngine;
                 fixedListSnapshotField.GenerateFragment("GHOST_FIXEDLIST_ELEMENTS", fixedListSnapshotField.Replacements);
             }
             //TODO: this can also be shared per "type"
-            var fixedListStructName = $"_{argumentContainer.TypeInformation.Description.GetHashCode():x}_{fixedListType.ContainingTypeFullName}.{fixedListType.FieldName}".Replace('+','_').Replace('.','_');
+            var fixedListStructName = $"_{argumentContainer.TypeInformation.Description.GetStableHash():x}_{fixedListType.ContainingTypeFullName}.{fixedListType.FieldName}".Replace('+','_').Replace('.','_');
             fixedListSnapshotField.Replacements["GHOST_NAME"] = context.root.TypeFullName;
             fixedListSnapshotField.Replacements["GHOST_FIXEDLIST_ELEMENT_SERIALIZER"] = fixedListElementHelperGen.Replacements["GHOST_FIXEDLIST_ELEMENT_SERIALIZER"];
             fixedListSnapshotField.Replacements["GHOST_FIXEDLIST_SERIALIZER"] = fixedListElementHelperGen.Replacements["GHOST_FIXEDLIST_SERIALIZER"];
@@ -1239,16 +1253,16 @@ using UnityEngine;
             }
             public readonly List<SerializationStrategyCodeGen> serializationStrategies;
 
-            public struct RemotesContextInfo
+            public struct RPCContextInfo
             {
-                // remotes can either be on components or on methods
-                public string originalRemoteComponentTypeName; // we need to be able to match this with user code, with partial structs
-                // public string originalRemoteMethodName;
+                // RPCs can either be on components or on methods
+                public string OriginalRPCComponentTypeName; // we need to be able to match this with user code, with partial structs
+                // public string OriginalRPCMethodName;
                 // for methods, we need a backing component for the RPC
-                public string BackingRemoteComponentName;
+                public string BackingRPCComponentName;
             }
 
-            public RemotesContextInfo RemotesContext;
+            public RPCContextInfo RPCContext;
 
             //Follow the Rolsyn convention for inner classes (so Namespace.ClassName[+DeclaringClass]+Class
             public string variantTypeFullName;
@@ -1306,7 +1320,7 @@ using UnityEngine;
                 ghostFieldHash = 0;
                 variantTypeFullName = null;
                 variantHash = 0;
-                RemotesContext = default;
+                RPCContext = default;
                 imports.Clear();
                 imports.Add("Unity.Entities");
                 imports.Add("Unity.Collections");

@@ -8,10 +8,8 @@ using UnityEngine.UIElements;
 namespace Unity.Netcode.Editor.Tracing.UI
 {
 
-#if NETCODE_TRACING_TOOL
     [Overlay(typeof(SceneView), k_OverlayId, "Prediction Tracing")]
     [Icon(Constants.PredictionTracingIconPath)]
-#endif
     internal class SceneVisualizationOverlay : Overlay
     {
         internal const string k_OverlayId = "netcode-tracing-scene-vis";

@@ -34,6 +34,7 @@ namespace Unity.Netcode.Editor
         SerializedProperty UsePreSerialization;
         SerializedProperty Importance;
         SerializedProperty MaxSendRate;
+        SerializedProperty SnapshotHistorySize;
         SerializedProperty SingleWorldHostInterpolationSmoothing;
         SerializedProperty PredictedSpawnedGhostRollbackToSpawnTick;
         SerializedProperty RollbackPredictionOnStructuralChanges;
@@ -87,6 +88,7 @@ namespace Unity.Netcode.Editor
             UsePreSerialization = serializedObject.FindProperty(nameof(BaseGhostSettings.UsePreSerialization));
             Importance = serializedObject.FindProperty(nameof(BaseGhostSettings.Importance));
             MaxSendRate = serializedObject.FindProperty(nameof(BaseGhostSettings.MaxSendRate));
+            SnapshotHistorySize = serializedObject.FindProperty(nameof(BaseGhostSettings.SnapshotHistorySize));
             SingleWorldHostInterpolationSmoothing = serializedObject.FindProperty(nameof(BaseGhostSettings.SingleWorldHostInterpolationSmoothing));
             PredictedSpawnedGhostRollbackToSpawnTick = serializedObject.FindProperty(nameof(BaseGhostSettings.RollbackPredictedSpawnedGhostState));
             RollbackPredictionOnStructuralChanges = serializedObject.FindProperty(nameof(BaseGhostSettings.RollbackPredictionOnStructuralChanges));
@@ -96,7 +98,11 @@ namespace Unity.Netcode.Editor
         public override void OnInspectorGUI()
         {
             var globalConfig = NetcodeClientAndServerSettings.instance?.GlobalNetcodeConfig;
-            var self = (TGhostSetting)target;
+            var self = target as TGhostSetting;
+            if (self == null)
+            {
+                return;
+            }
             var go = self.gameObject;
             var isPrefabEditable = IsPrefabEditable(go);
             GUI.enabled = isPrefabEditable;
@@ -111,12 +117,10 @@ namespace Unity.Netcode.Editor
                     GUI.enabled = false;
                 }
 
-                if (!isViewingPrefab)
+                if (GhostObject.IsUnsupportedSceneAuthoredGhost(go, m_GhostObject))
                 {
-                    if (m_GhostObject == null || m_GhostObject.prefabReference?.Prefab == null)
-                    {
-                        EditorGUILayout.HelpBox($"'{self}' is not a recognised Prefab, so the `{target.GetType()}` is not valid. Please ensure that this GameObject is an unmodified Prefab instance mapped to a known project asset.", MessageType.Error);
-                    }
+                    EditorGUILayout.HelpBox($"'{go.name}' is not a recognised Prefab, so the `{target.GetType()}` is not valid. Ghosts must be prefabs. Please ensure that this GameObject is a Prefab instance mapped to a known project asset.", MessageType.Error);
+                    GUI.enabled = false;
                 }
             }
 
@@ -132,17 +136,17 @@ namespace Unity.Netcode.Editor
                 GUILayout.Box(importanceContent, HelperBoxStyle, s_HelperWidth);
                 EditorGUILayout.EndHorizontal();
             }
+            var tickRate = globalConfig != null ? globalConfig.ClientServerTickRate : new ClientServerTickRate();
+            tickRate.ResolveDefaults();
+            var sendInterval = tickRate.CalculateNetworkSendIntervalOfGhostInTicks(self.MaxSendRate);
+            GUIContent sendRateLabel;
             // MaxSendRate:
             {
                 var hasMaxSendRate = self.MaxSendRate != 0;
                 EditorGUILayout.BeginHorizontal();
                 EditorGUILayout.PropertyField(MaxSendRate);
-                var tickRate = globalConfig != null ? globalConfig.ClientServerTickRate : new ClientServerTickRate();
-                tickRate.ResolveDefaults();
-                var clientTickRate = globalConfig != null ? globalConfig.ClientTickRate : NetworkTimeSystem.DefaultClientTickRate;
-                var sendInterval = tickRate.CalculateNetworkSendIntervalOfGhostInTicks(self.MaxSendRate);
-                var label = new GUIContent(SendRateInlineTooltip(), MaxSendRate.tooltip);
-                GUILayout.Box(label, HelperBoxStyle, s_HelperWidth);
+                sendRateLabel = new GUIContent(SendRateInlineTooltip(), MaxSendRate.tooltip);
+                GUILayout.Box(sendRateLabel, HelperBoxStyle, s_HelperWidth);
 
                 string SendRateInlineTooltip() =>
                     (sendInterval, hasMaxSendRate) switch
@@ -154,16 +158,29 @@ namespace Unity.Netcode.Editor
                     } + $" @ {tickRate.NetworkTickRate}Hz";
 
                 EditorGUILayout.EndHorizontal();
+            }
 
-                // MaxSendRate warning:
-                if (self.SupportedGhostModes != GhostModeMask.Predicted)
+            // SnapshotHistorySize:
+            {
+                EditorGUILayout.BeginHorizontal();
+                EditorGUILayout.PropertyField(SnapshotHistorySize);
+                var resolvedHistorySize = GhostSystemConstants.ResolveSnapshotHistorySize(self.SnapshotHistorySize);
+                var recommendedHistorySize = GhostSystemConstants.CalculateRecommendedSnapshotHistorySize(self.MaxSendRate, tickRate);
+                var resolvedLabel = $"Slots: {resolvedHistorySize}, Rec: {recommendedHistorySize}";
+                var recommendationTooltip = $"Minimum recommended: {recommendedHistorySize}, derived from your NetCodeConfig send/tick rates and a 350ms worst-case client RTT.\n\nNote: Aggressive — under packet loss, expect occasional packet saturation that may affect gameplay.";
+                GUILayout.Box(new GUIContent(resolvedLabel, recommendationTooltip), HelperBoxStyle, s_HelperWidth);
+                EditorGUILayout.EndHorizontal();
+            }
+
+            // MaxSendRate warning:
+            if (self.SupportedGhostModes != GhostModeMask.Predicted)
+            {
+                var clientTickRate = globalConfig != null ? globalConfig.ClientTickRate : NetworkTimeSystem.DefaultClientTickRate;
+                var interpolationBufferWindowInTicks = clientTickRate.CalculateInterpolationBufferTimeInTicks(in tickRate);
+                var delta = sendInterval - interpolationBufferWindowInTicks;
+                if (delta > 0)
                 {
-                    var interpolationBufferWindowInTicks = clientTickRate.CalculateInterpolationBufferTimeInTicks(in tickRate);
-                    var delta = sendInterval - interpolationBufferWindowInTicks;
-                    if (delta > 0)
-                    {
-                        EditorGUILayout.HelpBox($"This ghost prefab is using a MaxSendRate value of {self.MaxSendRate}, which leads to a maximum send interval of '{label.text}' i.e. every {sendInterval}ms, which is {delta} ticks longer than your maximum interpolation buffer window of {interpolationBufferWindowInTicks} ticks. You are therefore not replicating this ghost often enough to allow it to smoothly interpolate. To fix; either increase MaxSendRate, or increase the size of the interpolation buffer window globally.", MessageType.Warning);
-                    }
+                    EditorGUILayout.HelpBox($"This ghost prefab is using a MaxSendRate value of {self.MaxSendRate}, which leads to a maximum send interval of '{sendRateLabel.text}' i.e. every {sendInterval}ms, which is {delta} ticks longer than your maximum interpolation buffer window of {interpolationBufferWindowInTicks} ticks. You are therefore not replicating this ghost often enough to allow it to smoothly interpolate. To fix; either increase MaxSendRate, or increase the size of the interpolation buffer window globally.", MessageType.Warning);
                 }
             }
 
@@ -195,17 +212,19 @@ namespace Unity.Netcode.Editor
             else
             {
                 EditorGUILayout.HelpBox("This ghost prefab has enabled GhostGroup usage, therefore it cannot be static-optimized. Forcing `OptimizationMode.Dynamic` - the user-specified value will be ignored.", MessageType.Info);
+                var wasEnabled = GUI.enabled;
                 GUI.enabled = false;
                 EditorGUILayout.PropertyField(OptimizationMode);
-                GUI.enabled = true;
+                GUI.enabled = wasEnabled;
             }
 
             if (self.OptimizationMode == GhostOptimizationMode.Static)
             {
                 EditorGUILayout.HelpBox("The ghost prefab is using `Static` optimization mode, therefore forcibly serialized by server using a single baseline. Forcing `UseSingleBaseline:true` - the user-specified value will be ignored.", MessageType.Info);
+                var wasEnabled = GUI.enabled;
                 GUI.enabled = false;
                 EditorGUILayout.Toggle(new GUIContent("Use Single Baseline", UseSingleBaseline.tooltip), true);
-                GUI.enabled = true;
+                GUI.enabled = wasEnabled;
             }
             else
             {

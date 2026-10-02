@@ -14,7 +14,7 @@ namespace Unity.Netcode.Tests
         {
             update?.Add(this);
         }
-        public override void PredictionUpdate(float tickedDeltaTime)
+        public override void PredictionUpdate(PredictionUpdateContext context)
         {
             predictionUpdate?.Add(this);
             OnPredictionEvent?.Invoke(this.gameObject);

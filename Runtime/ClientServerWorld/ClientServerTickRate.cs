@@ -215,10 +215,10 @@ namespace Unity.Netcode
         ///         </list>
         ///     </para>
         ///     <para>
-        ///         Per connection, per chunk, netcode stores up to 32 previous snapshots (and thus baselines, and their
-        ///         acks) in a circular/ring buffer (<see cref="LowLevel.Unsafe.GhostChunkSerializationState" /> and
-        ///         <see cref="GhostSystemConstants.SnapshotHistorySize" />). This ring-buffer appends an entry
-        ///         every time the chunk is successfully serialized into a snapshot writer.
+        ///         Per connection, per chunk, netcode stores previous snapshots (and thus baselines, and their
+        ///         acks) in a circular/ring buffer (<see cref="LowLevel.Unsafe.GhostChunkSerializationState" />), sized
+        ///         per ghost type (up to 32 entries, see <see cref="BaseGhostSettings.SnapshotHistorySize" />).
+        ///         This ring-buffer appends an entry every time the chunk is successfully serialized into a snapshot writer.
         ///     </para>
         ///     <para>
         ///         The problem is: When you have tens of thousands of relevant ghosts for a single connection
@@ -346,7 +346,7 @@ namespace Unity.Netcode
         [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
         internal readonly void ValidateAll(ref FixedList4096Bytes<FixedString64Bytes> errors)
         {
-            // ReSharper is technically correct here, some of these are impossible when you use the NetCodeConfig, thanks to attribute validation.
+            // ReSharper is technically correct here, some of these are impossible when you use the NetcodeConfig, thanks to attribute validation.
             // But users can modify these values directly in C#, so we must validate them.
             // ReSharper disable ConditionIsAlwaysTrueOrFalse
             if (SimulationTickRate <= 0)

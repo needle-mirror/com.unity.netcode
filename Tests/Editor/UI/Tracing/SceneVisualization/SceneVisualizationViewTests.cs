@@ -16,10 +16,21 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
     {
         SceneVisualizationView m_View;
 
+        string m_SettingsBackup;
+
         [OneTimeSetUp]
         public void OneTimeSetUp()
         {
             AddTestComponent<TracingUITestComponent>();
+            // The view's static state is backed by TracingToolUserSettings; keep the user's untouched.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
+        }
+
+        [OneTimeTearDown]
+        public void OneTimeTearDown()
+        {
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
         [SetUp]

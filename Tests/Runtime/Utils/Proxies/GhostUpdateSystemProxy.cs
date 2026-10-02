@@ -24,7 +24,7 @@ namespace Unity.Netcode.Tests
             var systemHandle = World.GetExistingSystem<GhostUpdateSystem>();
             if (systemHandle == SystemHandle.Null)
             {
-                Assertions.Assert.IsTrue(World.IsThinClient());
+                UnityEngine.Assertions.Assert.IsTrue(World.IsThinClient());
                 return;
             }
             ref var unmanagedSystem = ref World.Unmanaged.GetExistingSystemState<GhostUpdateSystem>();

@@ -3,7 +3,7 @@
 #endif
 using System;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst.CompilerServices;
 using Unity.Entities;
 using Unity.Collections;
@@ -110,7 +110,7 @@ namespace Unity.Netcode
         public void AllocateTempData(int maxGhostsPerChunk, int dataStreamCapacity)
         {
             tempAvailableBaselines =
-                new NativeList<GhostChunkSerializer.SnapshotBaseline>(GhostSystemConstants.SnapshotHistorySize, Allocator.Temp);
+                new NativeList<GhostChunkSerializer.SnapshotBaseline>(GhostSystemConstants.MaxSnapshotHistorySize, Allocator.Temp);
             tempRelevancyPerEntity = new NativeArray<byte>(maxGhostsPerChunk, Allocator.Temp);
 
             int maxComponentCount = 0;
@@ -160,8 +160,8 @@ namespace Unity.Netcode
             var ackTick = snapshotAck.LastReceivedSnapshotByRemote.IsValid ? snapshotAck.LastReceivedSnapshotByRemote : currentTick;
 
             currentSnapshot.NumInFlightBaselines = 0;
-            int baseline = (GhostSystemConstants.SnapshotHistorySize + writeIndex - 1) %
-                            GhostSystemConstants.SnapshotHistorySize;
+            int baseline = (chunkState.snapshotHistorySize + writeIndex - 1) %
+                            chunkState.snapshotHistorySize;
 
             while (baseline != writeIndex)
             {
@@ -195,8 +195,8 @@ namespace Unity.Netcode
                     }
                 }
 
-                baseline = (GhostSystemConstants.SnapshotHistorySize + baseline - 1) %
-                           GhostSystemConstants.SnapshotHistorySize;
+                baseline = (chunkState.snapshotHistorySize + baseline - 1) %
+                           chunkState.snapshotHistorySize;
             }
 
 #if NETCODE_DEBUG
@@ -289,13 +289,13 @@ namespace Unity.Netcode
 #endif
         }
         [Conditional("NETCODE_DEBUG")]
-        private void PacketDumpBaseline(int entOffset, NetworkTick base0, NetworkTick base1, NetworkTick base2, int sameBaselineCount, bool useSingleBaseline, int numAvailableBaselines, int numPrespawnBaselines, byte numInFlightSnapshots)
+        private void PacketDumpBaseline(int entOffset, NetworkTick base0, NetworkTick base1, NetworkTick base2, int sameBaselineCount, bool useSingleBaseline, int numAvailableBaselines, int numPrespawnBaselines, byte numInFlightSnapshots, int snapshotHistorySize)
         {
 #if NETCODE_DEBUG
             if (netDebugPacket.IsCreated)
             {
                 if (entOffset != 0) netDebugPacketDebug.Append((FixedString32Bytes)"\n\t\t");
-                netDebugPacketDebug.Append((FixedString512Bytes)$" B0:{base0.ToFixedString()} B1:{base1.ToFixedString()} B2:{base2.ToFixedString()} SameBL:{sameBaselineCount}, UseSingleBL:{useSingleBaseline}, AvailBLs:{numAvailableBaselines}, PrespawnBLs:{numPrespawnBaselines}, inFl:{numInFlightSnapshots}/{GhostSystemConstants.SnapshotHistorySize}");
+                netDebugPacketDebug.Append((FixedString512Bytes)$" B0:{base0.ToFixedString()} B1:{base1.ToFixedString()} B2:{base2.ToFixedString()} SameBL:{sameBaselineCount}, UseSingleBL:{useSingleBaseline}, AvailBLs:{numAvailableBaselines}, PrespawnBLs:{numPrespawnBaselines}, inFl:{numInFlightSnapshots}/{snapshotHistorySize}");
             }
 #endif
         }
@@ -486,15 +486,15 @@ namespace Unity.Netcode
 #endif
         }
 
-        private void PacketDumpResult_SnapshotHistorySaturated(int ghostType, in ArchetypeChunk chunk, byte numInFlightBaselines, int ticksSinceLastReceive, bool bypassSnapshotHistoryFull)
+        private void PacketDumpResult_SnapshotHistorySaturated(int ghostType, in ArchetypeChunk chunk, byte numInFlightBaselines, int ticksSinceLastReceive, bool bypassSnapshotHistoryFull, int snapshotHistorySize)
         {
             if(Hint.Unlikely(netDebug.LogLevel == NetDebug.LogLevelType.Debug))
-                netDebug.LogWarning($"PERFORMANCE: Snapshot history is saturated for ghost chunk:{chunk.SequenceNumber}, ghostType:{ghostType}, {numInFlightBaselines}/{GhostSystemConstants.SnapshotHistorySize} in-flight (TSLR:{ticksSinceLastReceive}<={expectedSnapshotRttInSimTicks}), sent anyway:{bypassSnapshotHistoryFull}!");
+                netDebug.LogWarning($"PERFORMANCE: Snapshot history is saturated for ghost chunk:{chunk.SequenceNumber}, ghostType:{ghostType}, {numInFlightBaselines}/{snapshotHistorySize} already in-flight (TSLR:{ticksSinceLastReceive}<={expectedSnapshotRttInSimTicks}), sent anyway:{bypassSnapshotHistoryFull}!");
 #if NETCODE_DEBUG
             if (netDebugPacket.IsCreated)
             {
                 if (!bypassSnapshotHistoryFull)
-                    netDebugPacketResult = $"{numInFlightBaselines}/{GhostSystemConstants.SnapshotHistorySize} in-flight (TSLR:{ticksSinceLastReceive}<={expectedSnapshotRttInSimTicks}), cancelled send!";
+                    netDebugPacketResult = $"{numInFlightBaselines}/{snapshotHistorySize} in-flight (TSLR:{ticksSinceLastReceive}<={expectedSnapshotRttInSimTicks}), cancelled send!";
                 else
                     netDebugPacketDebug.Append((FixedString512Bytes) $", bypassing in-flight cap during lag spike (TSLR:{ticksSinceLastReceive}<={expectedSnapshotRttInSimTicks})");
             }
@@ -1196,7 +1196,7 @@ namespace Unity.Netcode
                     dataStream.WritePackedUInt(baseDiff2, compressionModel);
                     dataStream.WritePackedUInt((uint) sameBaselineCount, compressionModel);
 
-                    PacketDumpBaseline(entOffset, baselineTick0, baselineTick1, baselineTick2, sameBaselineCount, useSingleBaseline, numAvailableBaselines, numPrespawnBaselines, currentSnapshot.NumInFlightBaselines);
+                    PacketDumpBaseline(entOffset, baselineTick0, baselineTick1, baselineTick2, sameBaselineCount, useSingleBaseline, numAvailableBaselines, numPrespawnBaselines, currentSnapshot.NumInFlightBaselines, typeData.SnapshotHistorySize);
                 }
 
                 var ghost = ghosts[ent];
@@ -1630,7 +1630,7 @@ namespace Unity.Netcode
         private bool SerializeGroup(ref DataStreamWriter dataStream, ref StreamCompressionModel compressionModel,
             in DynamicBuffer<GhostGroup> ghostGroup, bool useSingleBaseline, ref uint anyChangeMaskThisGroup)
         {
-            var grpAvailableBaselines = new NativeList<SnapshotBaseline>(GhostSystemConstants.SnapshotHistorySize, Allocator.Temp);
+            var grpAvailableBaselines = new NativeList<SnapshotBaseline>(GhostSystemConstants.MaxSnapshotHistorySize, Allocator.Temp);
             var baselinesPerEntity = stackalloc byte*[4];
             //this will fit any possible number of replicated component.
             var entityStartBit = stackalloc int[ghostChunkComponentTypesLength*2 + 2];
@@ -1670,8 +1670,8 @@ namespace Unity.Netcode
                 uint* snapshotIndex = childChunkState.GetSnapshotIndex();
 
                 var writeIndex = childChunkState.GetSnapshotWriteIndex();
-                var baselineIndex = (GhostSystemConstants.SnapshotHistorySize + writeIndex - 1) %
-                            GhostSystemConstants.SnapshotHistorySize;
+                var baselineIndex = (childChunkState.snapshotHistorySize + writeIndex - 1) %
+                            childChunkState.snapshotHistorySize;
                 bool clearEntityArray = true;
                 if (snapshotIndex[baselineIndex] != currentTick.SerializedData)
                 {
@@ -1679,7 +1679,7 @@ namespace Unity.Netcode
                     // TODO: Updating the chunk history is only required if there has been a structural change - should skip it as an optimization
                     UpdateChunkHistory(childGhostType, childChunk.Chunk, childChunkState, childGhostPrefabSerializer.SnapshotSize);
                     snapshotIndex[writeIndex] = currentTick.SerializedData;
-                    var nextWriteIndex = (writeIndex + 1) % GhostSystemConstants.SnapshotHistorySize;
+                    var nextWriteIndex = (writeIndex + 1) % childChunkState.snapshotHistorySize;
                     childChunkState.SetSnapshotWriteIndex(nextWriteIndex);
                     wasWriteIndexBumped[i] = true;
                 }
@@ -1687,8 +1687,8 @@ namespace Unity.Netcode
                 {
                     // already bumped, so use previous value
                     writeIndex = baselineIndex;
-                    baselineIndex = (GhostSystemConstants.SnapshotHistorySize + writeIndex - 1) %
-                            GhostSystemConstants.SnapshotHistorySize;
+                    baselineIndex = (childChunkState.snapshotHistorySize + writeIndex - 1) %
+                            childChunkState.snapshotHistorySize;
                     clearEntityArray = false;
                     groupSnapshot.AlreadyUsedChunk = 1;
                     wasWriteIndexBumped[i] = false;
@@ -1822,7 +1822,7 @@ namespace Unity.Netcode
                     if (wasRelevant)
                     {
                         // Clear the snapshot history buffer, so we do not delta compress against this.
-                        for (int hp = 0; hp < GhostSystemConstants.SnapshotHistorySize; ++hp)
+                        for (int hp = 0; hp < chunkState.snapshotHistorySize; ++hp)
                         {
                             var clearSnapshotEntity = chunkState.GetEntity(snapshotSize, chunk.Capacity, hp);
                             clearSnapshotEntity[ent] = Entity.Null;
@@ -1899,7 +1899,7 @@ namespace Unity.Netcode
             if (hasImplicitlyAckedZeroChange)
                 PacketDumpCUSOImplicitAck(ref chunkState);
             bool hasAckedAnyZeroChangeSnapshot = hasImplicitlyAckedZeroChange;
-            for (int i = 0; i < GhostSystemConstants.SnapshotHistorySize; ++i)
+            for (int i = 0; i < chunkState.snapshotHistorySize; ++i)
             {
                 var snapshotTick = new NetworkTick {SerializedData = snapshotIndex[i]};
                 if (!snapshotTick.IsValid || i == writeIndex) continue;
@@ -1983,8 +1983,8 @@ namespace Unity.Netcode
                         if (prevSnapshots.IsCreated)
                             prevSnapshots.Clear();
                         else
-                            prevSnapshots = new NativeParallelHashMap<uint, IntPtr>(GhostSystemConstants.SnapshotHistorySize, Allocator.Temp);
-                        for (int history = 0; history < GhostSystemConstants.SnapshotHistorySize; ++history)
+                            prevSnapshots = new NativeParallelHashMap<uint, IntPtr>(GhostSystemConstants.MaxSnapshotHistorySize, Allocator.Temp);
+                        for (int history = 0; history < prevChunkState.snapshotHistorySize; ++history)
                         {
                             // We do not want to copy snapshot data from the write index since it is ok to keep incomplete data there
                             // The same check is not applied when we clear / write for the same reason - it is ok to keep incomplete data there
@@ -2003,7 +2003,7 @@ namespace Unity.Netcode
                         }
                         snapshotIndex = curChunkState.GetSnapshotIndex();
                         // Write or clear all history for this
-                        for (int history = 0; history < GhostSystemConstants.SnapshotHistorySize; ++history)
+                        for (int history = 0; history < curChunkState.snapshotHistorySize; ++history)
                         {
                             // if this exists in prevSnapshots, copy instead of setting entity to null
                             var historyEntity = curChunkState.GetEntity(snapshotSize, currentChunk.Capacity, history);
@@ -2024,7 +2024,7 @@ namespace Unity.Netcode
                     else
                     {
                         // Clear all history for this since there is no previous history we can or want to copy from
-                        for (int history = 0; history < GhostSystemConstants.SnapshotHistorySize; ++history)
+                        for (int history = 0; history < curChunkState.snapshotHistorySize; ++history)
                         {
                             var historyEntity = curChunkState.GetEntity(snapshotSize, currentChunk.Capacity, history);
                             historyEntity[currentIndexInChunk] = Entity.Null;
@@ -2157,14 +2157,14 @@ namespace Unity.Netcode
             // For SnapshotHistorySize correctness: If we've filled up our snapshot history with in-flight snapshots,
             // we CANNOT send this ghost again, as we don't have the available snapshot history space to put it.
             const int neededFreeSlots = 2; // One for this snapshot's writeIndex, another for this snapshots baselines.
-            var snapshotHistorySaturated = currentSnapshot.NumInFlightBaselines >= GhostSystemConstants.SnapshotHistorySize - neededFreeSlots;
+            var snapshotHistorySaturated = currentSnapshot.NumInFlightBaselines >= chunkState.snapshotHistorySize - neededFreeSlots;
             // The following bypass safeguards this logic by ensuring that a lag spike (which would appear as a
             // high number of in-flight baselines) does not reduce our send cadence.
             var ticksSinceLastReceive = Hint.Likely(snapshotAck.LastReceivedSnapshotByRemote.IsValid) ? currentTick.TicksSince(snapshotAck.LastReceivedSnapshotByRemote) : 0;
             var bypassSnapshotHistoryFull = ticksSinceLastReceive > expectedSnapshotRttInSimTicks;
             if (snapshotHistorySaturated)
             {
-                PacketDumpResult_SnapshotHistorySaturated(ghostType, in chunk, currentSnapshot.NumInFlightBaselines, ticksSinceLastReceive, bypassSnapshotHistoryFull);
+                PacketDumpResult_SnapshotHistorySaturated(ghostType, in chunk, currentSnapshot.NumInFlightBaselines, ticksSinceLastReceive, bypassSnapshotHistoryFull, chunkState.snapshotHistorySize);
                 if (!bypassSnapshotHistoryFull)
                 {
                     return SerializeEnitiesResult.Ok;
@@ -2225,7 +2225,7 @@ namespace Unity.Netcode
                 if (ent < chunk.Capacity)
                     UnsafeUtility.MemClear(currentSnapshot.SnapshotEntity + ent,
                         entitySize * (chunk.Capacity - ent));
-                var nextWriteIndex = (chunkState.GetSnapshotWriteIndex() + 1) % GhostSystemConstants.SnapshotHistorySize;
+                var nextWriteIndex = (chunkState.GetSnapshotWriteIndex() + 1) % chunkState.snapshotHistorySize;
                 chunkState.SetSnapshotWriteIndex(nextWriteIndex);
             }
 

@@ -421,5 +421,23 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
             Assert.That(bakedResult.GameObjectResults.Count, Is.EqualTo(1), "Only the root GhostObject should have been baked.");
             Assert.That(child.EntityExt(isPrefab: true, testWorld.ServerWorld.Unmanaged), Is.EqualTo(Entity.Null), "A child GhostBehaviour must not get its own prefab entity.");
         }
+
+        [Test]
+        public void Inspector_CachedResultReferencesDestroyedAuthoring_RebuildsWithoutThrowing()
+        {
+            CreateAndBakeInspector();
+
+            Assert.That(GhostAuthoringInspectionComponentEditor.cachedBakedResults.TryGetValue(m_Inspection, out var staleResult), Is.True, "Sanity check failed: expected a cached bake result after CreateAndBakeInspector.");
+
+            Object.DestroyImmediate(staleResult.GhostAuthoring);
+            var freshAuthoring = m_GhostRoot.AddComponent<GhostAuthoringComponent>();
+            freshAuthoring.SupportedGhostModes = GhostModeMask.All;
+            freshAuthoring.DefaultGhostMode = GhostMode.OwnerPredicted;
+            freshAuthoring.prefabId = NetCodeTestWorld.NewFakePrefabId();
+
+            Assert.DoesNotThrow(() => m_Editor.RebuildWindow(), "RebuildWindow must discard a stale cache entry and re-bake instead of dereferencing a destroyed authoring component.");
+
+            Assert.That(FindComponentFoldout(typeof(GhostGen_IntStruct)), Is.Not.Null, "Inspector content should be restored (via re-bake) rather than left empty after the stale cache entry is discarded.");
+        }
     }
 }

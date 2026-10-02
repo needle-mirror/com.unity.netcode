@@ -23,18 +23,18 @@ internal class NameUtils
         codeGenContext.generatedFilePrefix = $"{Utilities.TypeHash.FNV1A64(uniquePrefix).ToString()}_{typeName}";
         if (methodSymbol != null)
         {
-            codeGenContext.generatorName = GetRemoteGeneratedFullTypeName(codeGenContext.generatedNs, candidateTypeSymbol, methodSymbol);
+            codeGenContext.generatorName = GetRPCGeneratedFullTypeName(codeGenContext.generatedNs, candidateTypeSymbol, methodSymbol);
             codeGenContext.generatedFilePrefix += "_" + methodSymbol.Name;
         }
     }
 
-    internal static string GetRemoteGeneratedTypeName(ITypeSymbol typeSymbol, IMethodSymbol methodSymbol)
+    internal static string GetRPCGeneratedTypeName(ITypeSymbol typeSymbol, IMethodSymbol methodSymbol)
     {
-        return $"{Roslyn.Extensions.GetTypeNameWithDeclaringTypename(typeSymbol)}_{methodSymbol.Name}_BackingRemote";
+        return $"{Roslyn.Extensions.GetTypeNameWithDeclaringTypename(typeSymbol)}_{methodSymbol.Name}_BackingRPC";
     }
 
-    internal static string GetRemoteGeneratedFullTypeName(string namespaceString, ITypeSymbol typeSymbol, IMethodSymbol methodSymbol)
+    internal static string GetRPCGeneratedFullTypeName(string namespaceString, ITypeSymbol typeSymbol, IMethodSymbol methodSymbol)
     {
-        return $"{namespaceString}_{Roslyn.Extensions.GetTypeNameWithDeclaringTypename(typeSymbol)}_{methodSymbol.Name}_BackingRemote";
+        return $"{namespaceString}_{Roslyn.Extensions.GetTypeNameWithDeclaringTypename(typeSymbol)}_{methodSymbol.Name}_BackingRPC";
     }
 }

@@ -29,27 +29,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
         TracingViewFilters m_TracingViewFilters;
 
-        // "Changed values only" is answered from the recorded aggregates — the same source the timeline
-        // and row highlights use. Passing ghost/component narrows the scope the filter is evaluated for.
-        bool ShouldApplyValueChangeFilter(Dictionary<DiffAggregate, float> aggregates, int ghostId = DiffAggregate.InvalidGhostId, TypeIndex component = default)
-        {
-            if (!m_TracingViewFilters.ChangedValuesOnly)
-                return false;
-            if (aggregates == null)
-                return true;
-            foreach (var aggregate in aggregates.Keys)
-            {
-                if (!aggregate.HasValueChanged)
-                    continue;
-                if (ghostId != DiffAggregate.InvalidGhostId && aggregate.GhostId != ghostId)
-                    continue;
-                if (component != default && aggregate.Component != component)
-                    continue;
-                return false;
-            }
-            return true;
-        }
-
         public override VisualElement Create()
         {
             m_Root.AddToClassList(UssClassName);
@@ -67,8 +46,10 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             {
                 var item = (TickInspectorTreeViewItem)element;
                 var node = m_TreeView.GetItemDataForIndex<TickInspectorNode>(i);
-                item.EnableInClassList(TickInspectorUssClasses.TreeViewItemMispredictionTableContainer, node.NodeType == TickInspectorNodeType.MispredictionTable);
-                item.parent?.parent?.EnableInClassList(TickInspectorUssClasses.MispredictionRow, node.NodeType == TickInspectorNodeType.MispredictionTable);
+                var isTable = node.NodeType == TickInspectorNodeType.MispredictionTable;
+                item.EnableInClassList(TickInspectorUssClasses.TreeViewItemMispredictionTableContainer, isTable);
+                item.parent?.parent?.EnableInClassList(TickInspectorUssClasses.MispredictionRow, isTable);
+                item.parent?.parent?.EnableInClassList(TickInspectorUssClasses.HeaderRow, !isTable);
 
                 item.SetNode(node,
                     collapsed: !m_TreeView.IsExpanded(m_TreeView.GetIdForIndex(i)));
@@ -89,30 +70,23 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         }
 
 
-        void ApplyFiltersToComponents(Dictionary<DiffAggregate, float> aggregates, int ghostKey, GhostComponentData ghostComponent)
+        void ApplyFiltersToComponents(GhostComponentData ghostComponent)
         {
-            var componentsWithoutChanges =  new List<Type>();
-            foreach (var (idx, clientTracedComponent) in ghostComponent.Components)
+            var componentsToRemove = new List<Type>();
+            foreach (var idx in ghostComponent.Components.Keys)
             {
                 // Managed component values are never captured or diffed, so their rows never render
                 if (!idx.IsValueType)
                 {
-                    componentsWithoutChanges.Add(idx);
+                    componentsToRemove.Add(idx);
                     continue;
                 }
 
-                var typeIndex = TypeManager.GetTypeIndex(idx);
-                if (m_TracingViewFilters.IsComponentHidden(typeIndex))
-                {
-                    componentsWithoutChanges.Add(idx);
-                    continue;
-                }
-
-                if (ShouldApplyValueChangeFilter(aggregates, ghostKey, typeIndex))
-                    componentsWithoutChanges.Add(idx);
+                if (m_TracingViewFilters.IsTargetHidden(TracingTargetId.Of(idx)))
+                    componentsToRemove.Add(idx);
             }
 
-            foreach (var type in componentsWithoutChanges)
+            foreach (var type in componentsToRemove)
                 ghostComponent.Components.Remove(type);
         }
 
@@ -123,30 +97,45 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             foreach (var (ghostKey, ghostComponent) in clientManagedData.GhostComponents)
             {
-                if (ShouldApplyValueChangeFilter(clientManagedData.DiffAggregates, ghostKey))
-                {
-                    ghostsToRemove.Add(ghostKey);
-                    continue;
-                }
-
-                ApplyFiltersToComponents(clientManagedData.DiffAggregates, ghostKey, ghostComponent);
+                ApplyFiltersToComponents(ghostComponent);
 
                 if (ghostComponent.Components.Count == 0)
                     ghostsToRemove.Add(ghostKey);
-
             }
 
             foreach (var id in ghostsToRemove)
                 clientManagedData.GhostComponents.Remove(id);
         }
 
+        // Mutes the diff highlight for rows by removing from the aggregate if the row before/after matches when Changed values only filter is active.
+        bool MutedByValueChangeFilter(Dictionary<DiffAggregate, float> aggregates, int ghostId = DiffAggregate.InvalidGhostId, TypeIndex component = default)
+        {
+            if (!m_TracingViewFilters.ChangedValuesOnly)
+                return false;
+            if (aggregates == null)
+                return true;
+            foreach (var aggregate in aggregates.Keys)
+            {
+                if (!aggregate.HasValueChanged)
+                    continue;
+                if (ghostId != DiffAggregate.InvalidGhostId && aggregate.GhostId != ghostId)
+                    continue;
+                if (component != default && aggregate.Component != component)
+                    continue;
+                return false;
+            }
+            return true;
+        }
+
         // Re-evaluates the system/ghost/component highlight flags from the stored aggregates and the active filters.
-        ManagedSystemData ApplyReasonMasks(ManagedSystemData systemData)
+        internal ManagedSystemData ApplyReasonMasks(ManagedSystemData systemData, DiffInfo.DiffReasons enabledReasons)
         {
             if (m_TracingViewFilters == null)
                 return systemData;
 
-            var enabledReasons = m_TracingViewFilters.EnabledDiffReasons;
+            var aggregates = systemData.DiffAggregates;
+            if (MutedByValueChangeFilter(aggregates))
+                systemData.RowDiffReasonFlags = DiffInfo.DiffReasons.Undefined;
             systemData.DiffReasonFlags = systemData.RowDiffReasonFlags & enabledReasons;
             systemData.HasDiff = systemData.DiffReasonFlags != DiffInfo.DiffReasons.Undefined;
 
@@ -165,12 +154,16 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                     {
                         var component = ghostData.Components[componentType];
                         component.RowDiffReasonFlags = m_TracingViewFilters.ApplyFuzzyThreshold(component.RowDiffReasonFlags, component.DataDiffAmount);
+                        if (MutedByValueChangeFilter(aggregates, ghostKey, TypeManager.GetTypeIndex(componentType)))
+                            component.RowDiffReasonFlags = DiffInfo.DiffReasons.Undefined;
                         component.DiffReasonFlags = component.RowDiffReasonFlags & enabledReasons;
                         component.HasDiff = component.DiffReasonFlags != DiffInfo.DiffReasons.Undefined;
                         ghostData.Components[componentType] = component;
                     }
                 }
 
+                if (MutedByValueChangeFilter(aggregates, ghostKey))
+                    ghostData.RowDiffReasonFlags = DiffInfo.DiffReasons.Undefined;
                 ghostData.DiffReasonFlags = ghostData.RowDiffReasonFlags & enabledReasons;
                 ghostData.HasDiff = ghostData.DiffReasonFlags != DiffInfo.DiffReasons.Undefined;
 
@@ -208,11 +201,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             var clientTickData = m_Data.ClientWorldData.GetClientTickData(m_SelectedFrameID, m_SelectedTickID);
             tickRowReasons = clientTickData.TickRowDiffReasons;
+            var enabledReasons = m_TracingViewFilters?.EffectiveEnabledReasons(tickRowReasons) ?? DiffInfo.AllDiffReasons;
 
             var hasServerTick = serverManagedSystems.Count > 0;
             foreach (var clientManagedSystemData in clientTickData.SystemsByExecutionOrder)
             {
-                if (m_TracingViewFilters.IsSystemHidden(clientManagedSystemData.SystemName))
+                if (m_TracingViewFilters.IsTargetHidden(TracingTargetId.Of(clientManagedSystemData.SystemType)))
                     continue;
 
                 var hasServerCounterpart = TryFindSystemByName(serverManagedSystems, clientManagedSystemData.SystemName, out var serverManagedSystemData);
@@ -221,8 +215,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 // when the whole tick has no server trace, there is nothing to compare against, keep everything.
                 if (hasServerTick && !hasServerCounterpart && !clientManagedSystemData.HasDiff)
                     continue;
-                if (ShouldApplyValueChangeFilter(clientManagedSystemData.DiffAggregates))
-                    continue;
 
                 if (hasServerCounterpart)
                 {
@@ -230,11 +222,11 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                     InjectMissingServerComponents(clientManagedSystemData, serverManagedSystemData);
                 }
                 ApplyGhostComponentFilters(clientManagedSystemData);
-                var filteredSystemData = ApplyReasonMasks(clientManagedSystemData);
+                var filteredSystemData = ApplyReasonMasks(clientManagedSystemData, enabledReasons);
                 managedSystems.Add(filteredSystemData);
             }
 
-            AppendMissingServerSystems(clientTickData.SystemsByExecutionOrder, serverManagedSystems, managedSystems);
+            AppendMissingServerSystems(clientTickData.SystemsByExecutionOrder, serverManagedSystems, managedSystems, enabledReasons);
 
             return managedSystems;
         }
@@ -337,7 +329,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         // diff), mirroring how client-only systems get an ExtraSystem row — its data is server data. Ids
         // move out of the client execution-order range and the row nests under the client group matching
         // its server parent group by name (or that group's own missing row; top-level otherwise).
-        void AppendMissingServerSystems(List<ManagedSystemData> clientSystems, List<ManagedSystemData> serverSystems, List<ManagedSystemData> managedSystems)
+        void AppendMissingServerSystems(List<ManagedSystemData> clientSystems, List<ManagedSystemData> serverSystems,
+            List<ManagedSystemData> managedSystems, DiffInfo.DiffReasons enabledReasons)
         {
             foreach (var serverSystemData in serverSystems)
             {
@@ -346,9 +339,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 if ((serverSystemData.DiffReasonFlags & DiffInfo.DiffReasons.MissingSystem) == 0
                     || TryFindSystemByName(clientSystems, serverSystemData.SystemName, out _))
                     continue;
-                if (m_TracingViewFilters.IsSystemHidden(serverSystemData.SystemName))
-                    continue;
-                if (ShouldApplyValueChangeFilter(serverSystemData.DiffAggregates))
+                if (m_TracingViewFilters.IsTargetHidden(TracingTargetId.Of(serverSystemData.SystemType)))
                     continue;
 
                 var missingSystemData = serverSystemData;
@@ -356,7 +347,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 missingSystemData.ExecutionOrder = TickInspectorTreeBuilder.MissingSystemIdBase + serverSystemData.ExecutionOrder;
                 missingSystemData.ParentExecutionOrder = ResolveMissingSystemParent(serverSystemData, serverSystems, clientSystems);
                 ApplyGhostComponentFilters(missingSystemData);
-                managedSystems.Add(ApplyReasonMasks(missingSystemData));
+                managedSystems.Add(ApplyReasonMasks(missingSystemData, enabledReasons));
             }
         }
 
@@ -397,7 +388,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             var serverValues = BuildServerLookup();
             var systems = GetSystemDataList(out var tickRowReasons);
-            var enabledReasons = m_TracingViewFilters?.EnabledDiffReasons ?? DiffInfo.AllDiffReasons;
+            var enabledReasons = m_TracingViewFilters?.EffectiveEnabledReasons(tickRowReasons) ?? DiffInfo.AllDiffReasons;
             var fuzzyDiffThreshold = m_TracingViewFilters?.FuzzyDiffThreshold ?? 0f;
             var result = TickInspectorTreeBuilder.Build(systems, serverValues, enabledReasons, fuzzyDiffThreshold);
             TickReasonsComputed?.Invoke(tickRowReasons);

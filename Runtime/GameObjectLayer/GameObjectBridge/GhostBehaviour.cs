@@ -6,6 +6,29 @@ using Unity.Entities;
 
 namespace Unity.Netcode
 {
+#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
+    public
+#endif
+    struct PredictionUpdateContext
+    {
+        public float TickedDeltaTime;
+    }
+
+#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
+    public
+#endif
+    struct PredictionGatherInputContext
+    {
+        public float TickedDeltaTime;
+    }
+    
+#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
+    public
+#endif
+    struct PredictionPhysicsUpdateContext
+    {
+        public float FixedDeltaTime;
+    }
     /// <summary>
     /// The base class for all Monobehaviours in need to access Ghost features.
     /// </summary>
@@ -62,20 +85,20 @@ namespace Unity.Netcode
 
         /// <summary>
         /// Override this to implement your own prediction logic.
-        /// To access current predicted deltaTime, use <see cref="tickedDeltaTime"/>.
+        /// To access current predicted deltaTime, use <see cref="context"/>.
         /// To access other time related information, use <see cref="Netcode.Time"/>.
         /// See "Introduction to Prediction" and other various articles in the manual for more details on prediction.
         /// </summary>
         // Internal Note: if we change the signature of this method, don't forget to update GhostBehaviourSortOrder, it has reflection logic that includes number of parameters and their types
-        public virtual void PredictionUpdate(float tickedDeltaTime) { } // TODO-next@domino after backport PRs: name could be TickedUpdate --> not consistent with PredictionSystemGroup for users that want to switch to ECS flows? Also not great for physics. TickedFixedUpdate? TickedPhysicsUpdate?
+        public virtual void PredictionUpdate(PredictionUpdateContext context) { } // TODO-next@domino after backport PRs: name could be TickedUpdate --> not consistent with PredictionSystemGroup for users that want to switch to ECS flows? Also not great for physics. TickedFixedUpdate? TickedPhysicsUpdate?
 
         /// <summary>
         /// Override this to implement predicted logic that interacts with predicted physics.
         /// </summary>
-        /// <param name="fixedDeltaTime">Delta time for predicted physics.</param>
+        /// <param name="context">Context for predicted physics.</param>
         // Internal Note: if we change the signature of this method, don't forget to update GhostBehaviourSortOrder, it has reflection logic that includes number of parameters and their types
         // TODO-next@domino like above, should update the name for this.
-        public virtual void PredictedPhysicsUpdate(float fixedDeltaTime) { }
+        public virtual void PredictionPhysicsUpdate(PredictionPhysicsUpdateContext context) { }
 
         /// <summary>
         /// Override this method to gather your inputs for prediction.
@@ -92,17 +115,16 @@ namespace Unity.Netcode
         /// (which executes before all SimulationGroup systems), you'd get a value for GhostOwnerIsLocal that's not updated yet,
         /// but will be for prediction when it runs. Same for new spawns.
         /// - Your inputs' data is reset automatically for InputEvents right before GatherInput is called TODO-release@doc validate this doc is accurate
-        /// - If you use forced input latency (see <see cref="ClientTickRate.ForcedInputLatencyTicks"/>) you MUST use <see cref="GatherInput"/> since Netcode will manipulate
+        /// - If you use forced input latency (see <see cref="ClientTickRate.ForcedInputLatencyTicks"/>) you MUST use <see cref="PredictionGatherInput"/> since Netcode will manipulate
         /// your input's values outside the scope of this method.
         /// </remarks>
-        /// <param name="tickedDeltaTime"></param>
-        public virtual void GatherInput(float tickedDeltaTime) { }
+        /// <param name="context"></param>
+        public virtual void PredictionGatherInput(PredictionGatherInputContext context) { }
 
         /// <summary>
         /// Access to the <see cref="Ghost"/> for this GhostBehaviour. Only valid after the object is fully spawned and initialized.
         /// This is the "bridge" between GameObject and entities and the main point of access for Netcode features.
         /// </summary>
-        // TODO-release with this being public, should it really be named "Adapter"? Using Ghost for now. GhostObject feels like it should be named "Ghost" or "GhostInstance" or something like that. EntityBehaviour has "EntityProxy"?
         // GhostInstance isn't great, since there's a component named like this :(.
         // this way, from a GhostBehaviour, I would call this.Ghost.GhostId for example. "Adapter" doesn't sound "unified", it sounds like it's a "helper" class
         // and not a first class citizen. For GO users, that'll be their main point of access to Netcode features.
@@ -130,15 +152,17 @@ namespace Unity.Netcode
             }
 
             m_IsPrefab = Ghost.IsPrefab();
-            if (m_IsPrefab)
+            if (m_IsPrefab || Ghost.DelaySpawning)
             {
                 return;
             }
             // TODO-release with entities integration, this shouldn't be needed anymore, the lifecycle would be controlled by the engine
             // Increments the ref-counter for the underlying entity, needs to be matched by a release in OnDestroy
             // This ensures the underlying entity isn't removed while this ghostBehaviour is active.
-            Ghost.InternalAcquireEntityReference();
+            AcquireEntityReference();
         }
+
+        private bool m_EntityLinkInitialized;
 
         public virtual void OnDestroy()
         {
@@ -151,8 +175,30 @@ namespace Unity.Netcode
                 // TODO-MTT-15689 figure out how we want to handle this situation.
                 Debug.LogWarning("Child object is being destroyed before related parent object. This might cause issues.", Ghost);
             }
-            // Release this reference to the entity to decrement the underlying ref-counter.
+
+            // Ensure the entity link is dropped.
+            if (m_EntityLinkInitialized)
+            {
+                // TODO-release with entities integration, this shouldn't be needed anymore, the lifecycle would be controlled by the engine
+                // Release this reference to the entity to decrement the underlying ref-counter.
+                ReleaseEntityReference();
+            }
+        }
+
+        private void AcquireEntityReference()
+        {
+            // TODO-release with entities integration, this shouldn't be needed anymore, the lifecycle would be controlled by the engine
+            // Increments the ref-counter for the underlying entity, needs to be matched by a call to release the reference
+            // This ensures the underlying entity isn't removed while this ghostBehaviour is active.
+            m_EntityLinkInitialized = true;
+            Ghost.InternalAcquireEntityReference();
+        }
+
+        private void ReleaseEntityReference()
+        {
+            TearDownRuntimeGameObject();
             Ghost.InternalReleaseEntityReference();
+            m_EntityLinkInitialized = false;
         }
 
         public bool IsServer => Ghost.IsServer;
@@ -171,7 +217,7 @@ namespace Unity.Netcode
         /// </summary>
         // this would be more dynamic if/when we have distributed authority
         // Note: if you update this logic, make sure to also update GhostField's Setter logic as well
-        public bool CanWriteState => Ghost.IsPredictedGhost;
+        public bool CanWriteState => Ghost.CanWriteState;
 
         internal void InitializePrefabWithEntityComponents(GhostEntityMapping.EntityLink link, GhostObject ghost)
         {
@@ -213,6 +259,8 @@ namespace Unity.Netcode
             return Array.Empty<ComponentType>();
         }
         protected virtual void InitializeRuntimeGameObject(bool withInitialValue) { }
+
+        protected virtual void TearDownRuntimeGameObject() { }
 
         #endregion // source generated
 
@@ -282,5 +330,110 @@ namespace Unity.Netcode
         {
             return GetComponentTypes();
         }
+
+        #region spawning
+        /// <summary>
+        /// Invoked when the <see cref="GhostObject"/> gets spawned, the related <see cref="Entity"/> is linked, and the Network has finished being set-up.
+        /// </summary>
+        /// <remarks>
+        /// Invoked before <see cref="Awake"/>.
+        /// When <see cref="GhostObject.DelaySpawning"/> is set to true, <see cref="OnGhostSpawn"/> will be invoked when <see cref="GhostObject.Spawn"/> is called.
+        /// </remarks>
+        public virtual void OnGhostSpawn() { }
+
+        /// <summary>
+        /// Invoked when the <see cref="GhostObject"/> gets despawned or destroyed. This method runs both client and server side.
+        /// </summary>
+        public virtual void OnGhostDespawn() { }
+
+        /// <summary>
+        /// Internal version of <see cref="OnGhostSpawn"/>. Ensures user code doesn't block execution of internal code.
+        /// </summary>
+        internal virtual void InternalOnGhostSpawn() { }
+
+        /// <summary>
+        /// Internal version of <see cref="OnGhostDespawn"/>. Ensures user code doesn't block execution of internal code.
+        /// </summary>
+        internal virtual void InternalOnGhostDespawn() { }
+
+        /// <summary>
+        /// Official place where this GhostBehaviour is initialized.
+        /// Runs internal initialization (incrementing the ref-counter to the underlying entity)
+        /// Also handles invoking <see cref="OnGhostSpawn"/>.
+        /// </summary>
+        internal void InternalSpawn()
+        {
+            if (Ghost.DelaySpawning)
+            {
+                AcquireEntityReference();
+            }
+
+            InternalOnGhostSpawn();
+            try
+            {
+                OnGhostSpawn();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+        }
+
+        /// <summary>
+        /// Runs internal teardown (decrementing the ref-counter to the underlying entity)
+        /// Also handles invoking <see cref="OnGhostDespawn"/>.
+        /// </summary>
+        internal void InternalDespawn()
+        {
+            InternalOnGhostDespawn();
+            try
+            {
+                OnGhostDespawn();
+            }
+            catch (Exception e)
+            {
+                Debug.LogException(e);
+            }
+
+            // If we're delayed spawning, drop the entity link here.
+            // Without delayed spawning, we want the GhostFields to still be accessible in OnDestroy, so drop the reference there.
+            if (Ghost.DelaySpawning)
+            {
+                // TODO-release with entities integration, this shouldn't be needed anymore, the lifecycle would be controlled by the engine
+                // Release this reference to the entity to decrement the underlying ref-counter.
+                ReleaseEntityReference();
+            }
+        }
+        #endregion // spawning
+
+        #region source generation call through functions
+        /// <summary>
+        /// Initializes the given GhostField. This is called by source generators and shouldn't be called manually
+        /// </summary>
+        /// <param name="field"></param>
+        /// <param name="type"></param>
+        /// <param name="withInitialValue">determines if Initialization should use the serialized InitialValue</param>
+        protected void InitializeGhostField<T>(ref GhostField<T> field, ComponentType type, bool withInitialValue)
+            where T : unmanaged => field.Initialize(Ghost.World, Ghost.Entity, type, withInitialValue);
+        /// <summary>
+        /// Initializes the given GhostComponentRef. This is called by source generators and shouldn't be called manually
+        /// </summary>
+        /// <param name="field"></param>
+        /// <param name="withInitialValue">determines if Initialization should use the serialized InitialValue</param>
+        protected void InitializeComponentRef<T>(ref GhostComponentRef<T> field, bool withInitialValue)
+            where T : unmanaged, IComponentData => field.Initialize(Ghost.World, Ghost.Entity, withInitialValue);
+        /// <summary>
+        /// Tears down the given GhostField. This is called by source generators and shouldn't be called manually
+        /// </summary>
+        /// <param name="field"></param>
+        protected void TearDownGhostField<T>(ref GhostField<T> field)
+            where T : unmanaged => field.TearDown();
+        /// <summary>
+        /// Tears down the given GhostComponentRef. This is called by source generators and shouldn't be called manually
+        /// </summary>
+        /// <param name="field"></param>
+        protected void TearDownComponentRef<T>(ref GhostComponentRef<T> field)
+            where T : unmanaged, IComponentData => field.TearDown();
+        #endregion // source generator call-through functions
     }
 }

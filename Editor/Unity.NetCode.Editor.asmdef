@@ -20,8 +20,7 @@
         "Unity.Entities.Build",
         "Unity.DedicatedServer.MultiplayerRoles.Editor",
         "Unity.NetCode.EntitiesInternalAccess",
-        "Unity.Profiling.Core",
-        "Unity.Settings.Editor"
+        "Unity.Profiling.Core"
     ],
     "includePlatforms": [
         "Editor"
@@ -37,11 +36,6 @@
             "name": "com.unity.dedicated-server",
             "expression": "0.8.0",
             "define": "UNITY_USE_MULTIPLAYER_ROLES"
-        },
-        {
-            "name": "com.unity.settings-manager",
-            "expression": "2.1.1",
-            "define": "UNITY_USE_SETTINGS_MANAGER"
         }
     ],
     "noEngineReferences": false

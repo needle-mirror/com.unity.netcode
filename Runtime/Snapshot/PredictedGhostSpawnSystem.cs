@@ -4,7 +4,7 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Netcode.LowLevel.Unsafe;
 using System;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst.CompilerServices;
 using Unity.Burst.Intrinsics;
 using Unity.Jobs;
@@ -144,6 +144,7 @@ namespace Unity.Netcode
                 var spawnList = spawnListFromEntity[spawnListEntity];
                 var typeData = GhostTypeCollection[ghostTypeIndex];
                 var snapshotSize = typeData.SnapshotSize;
+                var snapshotHistorySize = typeData.SnapshotHistorySize;
                 int changeMaskUints = GhostComponentSerializer.ChangeMaskArraySizeInUInts(typeData.ChangeMaskBits);
                 int enableableMaskUints = GhostComponentSerializer.ChangeMaskArraySizeInUInts(typeData.EnableableBits);
                 int snapshotBaseOffset = GhostComponentSerializer.SnapshotSizeAligned(sizeof(uint) + changeMaskUints*sizeof(uint) + enableableMaskUints*sizeof(uint));
@@ -180,11 +181,11 @@ namespace Unity.Netcode
                     predictedGhostFromEntity[entity] = new PredictedGhost{AppliedTick = spawnTick, PredictionStartTick = spawnTick};
                     // Set initial snapshot data
                     // Get the buffers, fill in snapshot size etc
-                    snapshotDataList[i] = new SnapshotData{SnapshotSize = snapshotSize, LatestIndex = 0};
+                    snapshotDataList[i] = new SnapshotData{SnapshotSize = snapshotSize, SnapshotHistorySize = snapshotHistorySize, LatestIndex = 0};
                     var snapshotDataBuffer = snapshotDataBufferList[i];
-                    snapshotDataBuffer.ResizeUninitialized(snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+                    snapshotDataBuffer.ResizeUninitialized(snapshotSize * snapshotHistorySize);
                     var snapshotPtr = (byte*)snapshotDataBuffer.GetUnsafePtr();
-                    UnsafeUtility.MemClear(snapshotPtr, snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+                    UnsafeUtility.MemClear(snapshotPtr, snapshotSize * snapshotHistorySize);
                     *(uint*)snapshotPtr = spawnTick.SerializedData;
 
                     helper.snapshotOffset = snapshotBaseOffset;
@@ -193,9 +194,9 @@ namespace Unity.Netcode
                     if (hasBuffers)
                     {
                         var dynamicDataCapacity= SnapshotDynamicBuffersHelper.CalculateBufferCapacity((uint)bufferSizes[i],
-                            out var dynamicSnapshotSize);
+                            out var dynamicSnapshotSize, snapshotHistorySize);
                         var snapshotDynamicDataBuffer = snapshotDynamicDataBufferList[i];
-                        var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize();
+                        var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize);
                         snapshotDynamicDataBuffer.ResizeUninitialized((int)dynamicDataCapacity);
 
                         //Explanation: on the client the dynamic buffer data offset is relative to the beginning of
@@ -418,10 +419,11 @@ namespace Unity.Netcode
                     if (Hint.Unlikely(destroyTick.IsNewerThan(ghost.spawnTick)))
                     {
                         // Destroy entity and remove from list
-                        commandBuffer.DestroyEntity(ghost.entity);
-                        spawnList.RemoveAtSwapBack(i);
                         if (isGOLookup.HasComponent(ghost.entity))
                             despawnTracking.Add(new() { oneDespawn = new GhostDespawnSystem.DelayedDespawnGhost() { entity = ghost.entity } });
+                        else
+                            commandBuffer.DestroyEntity(ghost.entity);
+                        spawnList.RemoveAtSwapBack(i);
                         --i;
                     }
                 }

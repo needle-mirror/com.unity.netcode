@@ -62,6 +62,14 @@ Then, when you're ready to create the various Netcode worlds, call:
 
 The [Netcode samples](https://github.com/Unity-Technologies/EntityComponentSystemSamples/blob/master/NetcodeSamples/README.md) show how to manage scene and subscene loading with this world creation setup, as well as proper Netcode world disposal when leaving the gameplay loop.
 
+### Override bootstrapping for a single scene
+
+The automatic bootstrap setting in your `NetcodeConfig` asset (**Edit** > **Project Settings** > **Multiplayer**) applies to the whole project. To override it for one scene, add the [`OverrideAutomaticNetcodeBootstrap`](xref:Unity.Netcode.OverrideAutomaticNetcodeBootstrap) component to a root GameObject in that scene, then set **Force Automatic Bootstrap In Scene**. Use this for scenes that don't need Netcode worlds at all, such as a main menu.
+
+Netcode searches for this component only in the active scene, and only during bootstrapping. The active scene is the scene you enter Play mode in, or the first scene in the build. Bootstrapping runs when the application starts, before the first `Awake` call. Add the component to a root GameObject only, and add no more than one per scene.
+
+If you use your own bootstrap class, the override only takes effect if your `Initialize` implementation calls `ClientServerBootstrap.DetermineIfBootstrappingEnabled` and returns `false` when that method returns `false`.
+
 ## Update the client and server
 
 The server always updates on a fixed timestep to provide a baseline level of determinism for client prediction (although it's not strict determinism), for physics stability, and for frame rate independence. The package also limits the maximum number of fixed-step iterations per frame to ensure that the server doesn't end up in a state where it takes several seconds to simulate a single frame.

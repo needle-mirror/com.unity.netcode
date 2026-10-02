@@ -49,14 +49,14 @@ namespace Unity.Netcode.LowLevel.Unsafe
 
             var dynamicBuffer = state.EntityManager.GetBuffer<SnapshotDynamicDataBuffer>(ghostEntity);
             var snapshot = (byte*)state.EntityManager.GetBuffer<SnapshotDataBuffer>(ghostEntity).GetUnsafePtr();
-            var slotCapacity = (int)SnapshotDynamicBuffersHelper.GetDynamicDataCapacity(SnapshotDynamicBuffersHelper.GetHeaderSize(),
-                dynamicBuffer.Length);
+            var slotCapacity = (int)SnapshotDynamicBuffersHelper.GetDynamicDataCapacity(SnapshotDynamicBuffersHelper.GetHeaderSize(typeData.SnapshotHistorySize),
+                dynamicBuffer.Length, typeData.SnapshotHistorySize);
             var maskSize = GhostComponentSerializer.ChangeMaskArraySizeInUInts(typeData.ChangeMaskBits);
             maskSize += GhostComponentSerializer.ChangeMaskArraySizeInUInts(typeData.EnableableBits);
 
             ghostPrefabSerializer = typeData;
             snapshotPtr = snapshot;
-            snapshotDynamicPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr((byte*)dynamicBuffer.GetUnsafePtr(), 0, dynamicBuffer.Length);
+            snapshotDynamicPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr((byte*)dynamicBuffer.GetUnsafePtr(), 0, dynamicBuffer.Length, typeData.SnapshotHistorySize);
             snapshotOffset = GhostComponentSerializer.SnapshotSizeAligned(sizeof(uint) + maskSize * sizeof(uint));
             snapshotSize = typeData.SnapshotSize;
             dynamicSnapshotCapacity = slotCapacity;

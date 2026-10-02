@@ -17,10 +17,16 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         bool m_OriginalShowAuthority;
         bool m_OriginalShowDifference;
 
+        string m_SettingsBackup;
+
         [OneTimeSetUp]
         public void OneTimeSetUp()
         {
             AddTestComponent<TracingUITestComponent>();
+            // The view state is backed by TracingToolUserSettings; snapshot it and start from first-run
+            // defaults so the color setters below don't permanently pin the customized-color flags.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
             m_OriginalClientColor = SceneVisualizationView.PredictedColor;
             m_OriginalServerColor = SceneVisualizationView.AuthorityColor;
             m_OriginalDiffLineColor = SceneVisualizationView.DiffLineColor;
@@ -33,14 +39,9 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         [OneTimeTearDown]
         public void OneTimeTearDown()
         {
-            // Restore the production defaults the tests mutated so the editor tool is left untouched.
-            SceneVisualizationView.PredictedColor = m_OriginalClientColor;
-            SceneVisualizationView.AuthorityColor = m_OriginalServerColor;
-            SceneVisualizationView.DiffLineColor = m_OriginalDiffLineColor;
-            SceneVisualizationView.IsEnabled = m_OriginalIsEnabled;
-            SceneVisualizationView.ShowPredicted = m_OriginalShowPredicted;
-            SceneVisualizationView.ShowAuthority = m_OriginalShowAuthority;
-            SceneVisualizationView.ShowDifference = m_OriginalShowDifference;
+            // Restoring through the setters would pin the customized-color flags; put the whole
+            // settings state back instead so the editor tool is left untouched.
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
         [SetUp]

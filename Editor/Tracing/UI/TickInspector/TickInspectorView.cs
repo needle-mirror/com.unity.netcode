@@ -1,11 +1,8 @@
-using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
-using UnityEditor;
-using UnityEditor.UIElements;
-using UnityEngine.UIElements;
-using Unity.Netcode.Editor.Tracing.UI.TracingToolbar;
 using Unity.Netcode.Tracing;
-
+using UnityEditor;
+using UnityEngine.UIElements;
 
 namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 {
@@ -18,7 +15,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         const string k_TemplatePath = Constants.Templates + "tick-inspector-toolbar.uxml";
         public const string k_TimelineTickLabel = "tick-inspector-tick-label";
         public const string k_TimelineFrameLabel = "tick-inspector-frame-label";
-        public const string k_TimelineSearchInput = "tick-inspector-search";
         public const string k_FilterStatusLabel = "tick-inspector-filter-status";
         public const string k_SelectTickText = "Select a tick to view details";
 
@@ -30,7 +26,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         VisualElement m_Toolbar;
         VisualElement m_TreeViewRoot;
         VisualElement m_EmptyStateContainer;
-        ToolbarSearchField m_SearchField;
         TracingViewFilters m_Filters;
 
         bool HasSelectedFrame => !m_SelectedFrameID.Equals(default(FrameID));
@@ -80,15 +75,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             m_Toolbar = new VisualElement();
             visualTree.CloneTree(m_Toolbar);
 
-            m_SearchField = m_Toolbar.Q<ToolbarSearchField>(k_TimelineSearchInput);
-            m_SearchField.RegisterValueChangedCallback(OnSearchFieldValueChanged);
             m_FilterStatusLabel = m_Toolbar.Q<Label>(k_FilterStatusLabel);
             m_Root.Add(m_Toolbar);
         }
 
         // The tree computes the tick-scoped reasons; the metadata foldout is where they surface.
         void HandleTickReasonsComputed(DiffInfo.DiffReasons reasons)
-            => m_MetadataFoldout?.SetTickDiffReasons(reasons, m_Filters?.EnabledDiffReasons ?? DiffInfo.AllDiffReasons);
+            => m_MetadataFoldout?.SetTickDiffReasons(reasons,
+                m_Filters?.EffectiveEnabledReasons(reasons) ?? DiffInfo.AllDiffReasons);
 
         // Timing/batching values of the selected tick — the data that explains DeltaTime/BatchedTick diffs.
         void UpdateTickMetadata()
@@ -129,12 +123,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             if (m_FilterStatusLabel == null)
                 return;
 
-            var targetItems = TracingFilterDropdown.CreateListItems();
+            var targets = new List<TracingTarget>();
+            TracingTargetStore.GetPanelRows(targets);
             var shownTargets = 0;
-            foreach (var item in targetItems)
+            foreach (var target in targets)
             {
-                var hiddenNames = item.IsSystem ? filters.HiddenSystems : filters.HiddenComponents;
-                if (!hiddenNames.Contains(item.Name))
+                if (!target.Hidden)
                     shownTargets++;
             }
 
@@ -146,7 +140,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                     selectedTags++;
             }
 
-            var allTargets = shownTargets == targetItems.Count;
+            var allTargets = shownTargets == targets.Count;
             var allTags = selectedTags == selectable.Length;
             var fuzzyActive = filters.FuzzyDiffThreshold > 0f;
             if (allTargets && allTags && !filters.ChangedValuesOnly && !fuzzyActive)
@@ -155,7 +149,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 return;
             }
 
-            var targetText = allTargets ? "all tracing targets" : $"{shownTargets}/{targetItems.Count} tracing targets";
+            var targetText = allTargets ? "all tracing targets" : $"{shownTargets}/{targets.Count} tracing targets";
             var text = $"Showing {targetText} and {selectedTags}/{selectable.Length} diff tags";
             if (filters.ChangedValuesOnly)
                 text += ", changed values only";
@@ -215,7 +209,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             TracingWindowUtility.SetHidden(m_Root, true);
             TracingWindowUtility.SetHidden(m_EmptyStateContainer, true);
             TracingWindowUtility.SetHidden(m_TreeViewRoot, false);
-            m_SearchField?.SetValueWithoutNotify(String.Empty);
             // Don't m_Root.Clear() — that would permanently detach the inner TreeView container,
             // and since OnDataAvailable no longer re-attaches it, the UI would stay blank.
             // Delegate to the child view, which clears its own state.
@@ -239,15 +232,9 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             TracingWindowUtility.SetHidden(tickLabel, !hasTick);
         }
 
-        void OnSearchFieldValueChanged(ChangeEvent<string> evt)
-        {
-            // TODO: Implement search input filtering (MTT-15336 / follow-up ticket)
-        }
-
         public override void Dispose()
         {
             m_TickInspectorTreeView?.Dispose();
-            m_SearchField?.UnregisterValueChangedCallback(OnSearchFieldValueChanged);
         }
 
         public void SetFilters(TracingViewFilters filters)

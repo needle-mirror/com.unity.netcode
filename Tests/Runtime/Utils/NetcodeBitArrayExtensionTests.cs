@@ -3,7 +3,7 @@ using NUnit.Framework;
 using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Mathematics;
-using Assert = Unity.Assertions.Assert;
+using Assert = UnityEngine.Assertions.Assert;
 
 namespace Unity.Netcode.Tests
 {

@@ -2,7 +2,7 @@ using UnityEngine.Scripting.APIUpdating;
 namespace Unity.Netcode
 {
     /// <summary>
-    /// The message types sent by NetCode.
+    /// The message types sent by Netcode.
     /// </summary>
     [MovedFrom(true, "Unity.NetCode")]
     public enum NetworkStreamProtocol

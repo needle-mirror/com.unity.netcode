@@ -51,6 +51,8 @@ namespace Unity.Netcode
         // TODO - Just re-use the GhostPrefabCreation.Config struct here.
         public int Importance;
         public byte MaxSendRate;
+        /// <summary>The RESOLVED per-ghost-type snapshot history size.</summary>
+        public byte SnapshotHistorySize;
         public GhostMode SupportedModes;
         public GhostMode DefaultMode;
         public bool StaticOptimization;
@@ -228,6 +230,10 @@ namespace Unity.Netcode
         /// prefab is still loading.
         /// </summary>
         public LoadingState Loading;
+        /// <summary>
+        /// Only used on clients. The time at which this ghost prefab was first received from the server.
+        /// </summary>
+        internal double CreationTime;
     }
     /// <summary>
     /// A list of all serializer data for the prefabs in GhostCollectionPrefab. This list can be shorter if not all
@@ -312,6 +318,9 @@ namespace Unity.Netcode
         /// (i.e. the number of ticks until we can send again).</summary>
         /// <seealso cref="GhostPrefabCreation.Config.MaxSendRate"/>
         public byte MaxSendRateAsSimTickInterval;
+        /// <summary>The resolved per-ghost-type snapshot history size.</summary>
+        /// <seealso cref="GhostPrefabCreation.Config.SnapshotHistorySize"/>
+        public int SnapshotHistorySize;
         /// <summary>
         /// Used by the <see cref="GhostSpawnClassificationSystem"/> to assign the type of <see cref="GhostSpawnBuffer.Type"/> to use for this ghost,
         /// if no other user-defined system has classified how the new ghost should be spawned.

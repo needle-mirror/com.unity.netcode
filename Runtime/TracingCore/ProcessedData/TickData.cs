@@ -205,6 +205,11 @@ namespace Unity.Netcode.Tracing
 
             ProcessSystemOrderDiff(serverTickData);
 
+            var tickScopeReasons = DiffInfo.DiffReasonFlags & Tracing.DiffInfo.TickScopeReasons;
+            if (clientTickData.TraceType == TraceType.Default && NetworkTime.IsPartialTick)
+                tickScopeReasons |= Tracing.DiffInfo.DiffReasons.PartialTick;
+            DiffInfo.TagAggregates(tickScopeReasons);
+
             return DiffInfo.HasDiff;
         }
 

@@ -59,7 +59,7 @@ namespace Unity.Netcode.Tests
 
             // if (useNetcodeAPI)
             // {
-            //     Netcode.Server.StartAsHost(NetworkEndpoint.AnyIpv4.WithPort(9999), hostWorldMode: NetCodeConfig.HostWorldMode.SingleWorld);
+            //     Netcode.Server.StartAsHost(NetworkEndpoint.AnyIpv4.WithPort(9999), hostWorldMode: NetcodeConfig.HostWorldMode.SingleWorld);
             // }
             // else
             {

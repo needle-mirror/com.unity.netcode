@@ -140,6 +140,7 @@ namespace Unity.Netcode
             CheckValid();
             m_Value -= 2;
         }
+
         /// <summary>
         /// Compute the number of ticks which passed since an older tick. Assumes both ticks are valid.
         /// If the passed in tick is newer this will return a negative value.

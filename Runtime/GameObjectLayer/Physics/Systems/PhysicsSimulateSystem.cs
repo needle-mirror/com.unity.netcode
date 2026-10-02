@@ -1,6 +1,7 @@
 using System.IO;
 using Unity.Collections;
 using Unity.Entities;
+using Unity.Netcode.PhysicsInternalAccess;
 using Unity.Netcode.NetcodeTime;
 using Unity.Profiling;
 using Unity.Scripting.LifecycleManagement;
@@ -9,10 +10,12 @@ using Unity.Transforms;
 using UnityEditor;
 #endif
 using UnityEngine;
-using UnityEngine.Assertions;
 
 namespace Unity.Netcode
 {
+    /// <summary>
+    /// System in charge of doing the main netcode tick driven physics step.
+    /// </summary>
     [WorldSystemFilter(WorldSystemFilterFlags.ClientSimulation | WorldSystemFilterFlags.ServerSimulation)]
     [UpdateInGroup(typeof(PredictedFixedStepSimulationSystemGroup))]
     [CreateAfter(typeof(NetDebugSystem))]
@@ -54,25 +57,29 @@ namespace Unity.Netcode
 
             var deltaTime = SystemAPI.Time.DeltaTime;
 
-            // shouldAutoWake is set to false client side before the syncing system from entity to GameObject executes, but we need this server side too because of the SyncTransform below which wakes things up
-            foreach (var (data, goTracker, ghostTransformData) in SystemAPI.Query<GhostRigidbodyData, GhostRigidbodyGameObjectTracker, LocalTransform>())
-            {
-                Rigidbody rigidbody = goTracker.Rigidbody.Value;
-                // rigidbody.shouldAutoWake = false; // TODO-next@physicsSleepWake this should be a global state?
-                // TODO-next@physicsSleepWake ^^^
-            }
+            // SetAutoWakeInternal is set to false client side in PredictedGhostPrepareRigidbodySystem, but we need to set it server side too because the SyncTransform below can wake things up.
+            // However, we want server side moved transforms to wake up as normal.
+            // The transform move must affect sleep status, but only if the transform was changed by user code.
 
             // This needs to happen before we reenable AutoWake on each rigidbody
             // GO to RB
             {
                 // TODO-next@physicsPerf there's some jobs overhead here... would be great if we had some APIs engine side to force schedule those jobs, there's idle time right now
+                // TODO-next@physicsPerf we should check if a Rigidbody is active and just skip applying changes to it if there's no need for it.
 
+                // Now apply transform changes from PredictionPhysicsUpdate to the RB. Any changes coming from the network have already been applied in PredictedGhostPrepareRigidbodySystem.
                 using var rbTrackers = m_RigidbodyQuery.ToComponentDataArray<GhostRigidbodyGameObjectTracker>(Allocator.Temp);
                 for (int i = 0; i < rbTrackers.Length; i++)
                 {
                     Rigidbody rb = rbTrackers[i].Rigidbody.Value;
-                    rb.gameObject.transform.GetPositionAndRotation(out var pos, out var rot);
-                    rb.Move(pos, rot);
+                    rb.gameObject.transform.GetPositionAndRotation(out var transformPos, out var transformRot);
+                    // Need to use Quaternion's != operator as it has an epsilon. Transform's rotation setters are not idempotent (it normalizes on set).
+                    // If you do this.transform.rotation = this.transform.rotation a few times with any initial value that's not the default, you'll get drift
+                    // TransformRef will have an API to set rotation without normalizing, but for now using a small epsilon to counter this.
+                    // position should be fine without epsilon so using Equals instead.
+                    rb.SetAutoWakeInternal(!rb.position.Equals(transformPos) || rb.rotation != (transformRot));
+                    // zero moves still need to be applied client/server side the same way for determinism purposes.
+                    rb.Move(transformPos, transformRot);
                 }
 
                 // TODO-next@physicsPerf, looks like doing this is different from SyncTransform. That's why tests keep passing when they shouldn't. Using this for now and will use Physics.SyncTransform once it's fixed. Make sure to come back to tests with multiple worlds, they will need to be adapted to sync individual worlds
@@ -81,11 +88,12 @@ namespace Unity.Netcode
                 //TODO-next@physicsPerf since we control inputs, we could detect if there's zero inputs and zero user side logic that could influence the sim and then just skip transform syncing in those ticks?
             }
 
-            // this needs to be true for the remainder of the frame so that if users move transforms in the scene view server side, objects are woken appropriately
+
+            // SetAutoWakeInternal needs to be true for the remainder of the frame so that objects are woken appropriately when they're moved server side in the editor scene view.
             foreach (var (data, goTracker, ghostTransformData) in SystemAPI.Query<GhostRigidbodyData, GhostRigidbodyGameObjectTracker, LocalTransform>())
             {
                 Rigidbody rigidbody = goTracker.Rigidbody.Value;
-                // rigidbody.shouldAutoWake = true; // TODO-next@physicsSleepWake
+                rigidbody.SetAutoWakeInternal(true);
             }
 
             PhysicsScene currentScene;
@@ -98,6 +106,7 @@ namespace Unity.Netcode
                 // useful for tests when running with binary world (so one scene per world). Internal right now, but could be useful for binary world setup for users in the future as well
                 currentScene = GetPhysicsSceneCallback(World);
             }
+
             currentScene.RunSimulationStages(deltaTime, SimulationStage.PrepareSimulation, SimulationOption.None); // TODO-release@physics this could be skipped if users can tell us "I'm not touching anything this tick"
             currentScene.RunSimulationStages(deltaTime, SimulationStage.RunSimulation, SimulationOption.None);
             currentScene.RunSimulationStages(deltaTime, SimulationStage.PublishSimulationResults, SimulationOption.None); // TODO-release@physics can skip this? or at least the publishing of contact events? If we make this optional, this could help skip some of the sim cost.

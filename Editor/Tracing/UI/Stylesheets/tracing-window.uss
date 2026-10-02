@@ -2,7 +2,6 @@
 
 }
 
-.tick-inspector__list-view {}
 /* SelectTracingTargetWindow — root and layout */
 .tracing-select-target-window-root {
     flex-grow: 1;
@@ -200,6 +199,12 @@
     background-color: var(--unity-colors-default-background);
 }
 
+/* Full-width separator above every header row (system/ghost/component); */
+.tick-inspector__header-row {
+    border-top-width: 1px;
+    border-top-color: var(--unity-colors-default-border);
+}
+
 /* Misprediction/desync detail table (see MispredictionDetailTable). The table replaces the row's
    label/badge/buttons, so the row stacks vertically and the table spans the full width. */
 .tick-inspector__tree-view-item--misprediction-table {
@@ -253,7 +258,7 @@
     flex-grow: 1;
     flex-basis: 0;
     flex-direction: row;
-    align-items: flex-end;
+    align-items: flex-start;
     padding: 2px 4px;
 }
 
@@ -291,10 +296,6 @@
     border-left-width: 0;
 }
 
-.tick-inspector__misprediction-table-field-line--odd {
-    background-color: rgba(128, 128, 128, 0.07);
-}
-
 .tick-inspector__misprediction-table-span {
     margin: 0;
     padding: 0;
@@ -324,13 +325,16 @@
     padding-right: 2px;
 }
 
-.tick-inspector__misprediction-table-field--value-change {
-    background-color: var(--value-change-background);
-}
-
 .tick-inspector__misprediction-table-field--server-diff {
     border-bottom-width: 1px;
     border-bottom-color: var(--server-diff);
+    border-radius: 2px;
+    padding-left: 2px;
+    padding-right: 2px;
+}
+
+.tick-inspector__misprediction-table-field--value-change {
+    background-color: var(--value-change-background);
     border-radius: 2px;
     padding-left: 2px;
     padding-right: 2px;
@@ -345,9 +349,14 @@
 }
 
 .tick-inspector__misprediction-table-no-data {
-    background-color: rgba(128, 128, 128, 0.25);
-    border-radius: 2px;
-    padding: 0 4px;
+    align-self: flex-start;
+    opacity: 0.5;
+}
+
+/* A muted label carrying the value-change highlight renders at full opacity */
+.tick-inspector__misprediction-table-no-data.tick-inspector__misprediction-table-field--value-change,
+.tick-inspector__misprediction-table-field--unsupported.tick-inspector__misprediction-table-field--value-change {
+    opacity: 1;
 }
 
 /* 4. Shared Icon Button Styles */
@@ -381,6 +390,10 @@
 
 .tracing-window--hidden {
     display: none;
+}
+
+.tracing-window--invisible {
+    visibility: hidden;
 }
 
 /* 6. Select Tracing Target window — category TabView (list + header live below the tab headers) */
@@ -446,18 +459,6 @@
     flex-shrink: 0;
     margin-left: 2px;
     margin-right: 4px;
-}
-
-.tracing-mctv-column-header {
-    font-size: 11px;
-    -unity-font-style: bold;
-    color: var(--unity-colors-label-text);
-    -unity-text-align: middle-left;
-}
-
-.tracing-mctv-column-header--name {
-    flex-grow: 1;
-    min-width: 80px;
 }
 
 .tracing-mctv-name-cell {
@@ -693,22 +694,33 @@
     margin-bottom: 1px;
 }
 
-.tracing-window--full-height-width-centered {
-    justify-content: center;
-    align-items: center;
-    align-content: center;
-    width: 100%;
-    height: 100%;
-}
-
 .tracing-window__label {
     font-size: 14px;
     -unity-text-align: upper-center;
 }
 
+/* The window root sits below the dock's tab strip (the host offsets it by the tab height), so
+   height:100% of the dock would overflow the visible area by that offset and clip the bottom
+   (e.g. the filter panel's footer). Anchor all four edges instead. */
 .tracing-window {
-    width: 100%;
-    height: 100%;
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 0;
+}
+
+/* Horizontal band under the toolbar: the "Filter options" side panel on the left, the views on the right. */
+.tracing-window__content-row {
+    flex-direction: row;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.tracing-window__main-column {
+    flex-direction: column;
+    flex-grow: 1;
+    min-width: 0;
+    min-height: 0;
 }
 
 .tracing-window--centered-content {

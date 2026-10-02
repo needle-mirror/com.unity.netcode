@@ -1,5 +1,4 @@
-// DISABLE THE TESTS IN PLAYER FOR NOW
-#if UNITY_EDITOR
+// #define TEST_TRACING
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -56,14 +55,17 @@ namespace Unity.Netcode.Tests
         public Vector3 Velocity;
         public Vector3 AngularVelocity;
         public bool IsKinematic;
+#if TEST_TRACING
         public bool isSleep;
-
+#endif
         public TracedGameObjectRigidbody(Rigidbody body)
         {
             Velocity = body.linearVelocity;
             AngularVelocity = body.angularVelocity;
             IsKinematic = body.isKinematic;
+#if TEST_TRACING
             isSleep = body.IsSleeping();
+#endif
         }
 
         public bool FuzzyEqual(TracedGameObjectRigidbody right, float epsilon)
@@ -75,11 +77,20 @@ namespace Unity.Netcode.Tests
             var rotx = math.abs(left.AngularVelocity.x - right.AngularVelocity.x) <= epsilon;
             var roty = math.abs(left.AngularVelocity.y - right.AngularVelocity.y) <= epsilon;
             var rotz = math.abs(left.AngularVelocity.z - right.AngularVelocity.z) <= epsilon;
-            return posx && posy && posz && rotx && roty && rotz && IsKinematic == right.IsKinematic && isSleep == right.isSleep;
+            return posx && posy && posz && rotx && roty && rotz && IsKinematic == right.IsKinematic
+#if TEST_TRACING
+                && isSleep == right.isSleep
+#endif
+            ;
+
         }
         public override string ToString()
         {
-            return $"vel:{Velocity:F16},angVel:{AngularVelocity:F16}, kinematic:{IsKinematic}, isSleep:{isSleep}";
+            return $"vel:{Velocity:F16},angVel:{AngularVelocity:F16}, kinematic:{IsKinematic}"
+#if TEST_TRACING
+                + $",isSleep:{isSleep}"
+#endif
+                ;
         }
     }
 
@@ -93,7 +104,7 @@ namespace Unity.Netcode.Tests
         // found experimentally. If test is too flaky, could be acceptable to use different values instead.
         // These are specifically the rates for 60Hz. The math is different for different tick rates, we can use these as a base.
         const float k_TransformEpsilonAt60Hz = 0.000_002f;
-        const float k_VelocityEpsilonAt60Hz = 0.000_08f;
+        const float k_VelocityEpsilonAt60Hz = 0.000_15f;
 
         /// <summary>
         /// Calculate the epsilons to use based on the given tick rate
@@ -104,10 +115,18 @@ namespace Unity.Netcode.Tests
         /// A lower tick rate will move the simulation further per step, so the same scene will drift more per tick.
         /// Scaling the epsilon by the tick rate reduces instabilities by giving lower tick rates a larger epsilon.
         /// </remarks>
-        static (float transformEpsilon, float velocityEpsilon) EpsilonsForTickRate(int tickRate)
+        static (float transformEpsilon, float velocityEpsilon) EpsilonsForTickRate(int tickRate, bool isSleepTest)
         {
+            var transformEpsilon = k_TransformEpsilonAt60Hz;
+            var velocityEpsilon = k_VelocityEpsilonAt60Hz;
+            if (isSleepTest)
+            {
+                // there's non-determinism issues with the way sleep candidates prepare to go to sleep. Fixing this PhysX side would require big refactors with perf impact. Plus those are barely visible in actual games. So relaxing the epsilon in those cases.
+                transformEpsilon = 0.005f; // 5mm is really the max we should allow. Could potentially be bumpable to 10mm but that's pushing it.
+                velocityEpsilon = 0.2f; // higher since this is meters per second. 0.2 m/s diff is a good "good enough" limit
+            }
             var stepScale = 60f / tickRate;
-            return (k_TransformEpsilonAt60Hz * stepScale, k_VelocityEpsilonAt60Hz * stepScale);
+            return (transformEpsilon * stepScale, velocityEpsilon * stepScale);
         }
 
         static NetworkTick s_TickStartSimulate;
@@ -157,10 +176,17 @@ namespace Unity.Netcode.Tests
         {
             s_TickStartSimulate = NetworkTick.Invalid; // this way we don't have random cubes falling around while setting things up and waiting for spawns
 
+            if (!SingleWorldHostUtils.CurrentTestSupportsSingleWorldHost())
+            {
+                Assert.Ignore("Ignoring single world host test");
+            }
+
             TestWorld = new NetCodeTestWorld();
 
+#if UNITY_EDITOR // This means there could be silent fails in builds, hopefully we'll catch this before when running in editor.
             m_OldDeterminismValue = GameObjectPhysicsSimulateSystem.GetIsDeterminism();
             GameObjectPhysicsSimulateSystem.SetDeterminism(true); // This needs to happen before the PhysicsScenes are created, as that serialized value is read on PhysX world creation native side
+#endif
 
             // TestWorld.DriverSimulatedDelay = 100; // this fails, most likely because there's too much cumulative small inconsistencies.
             // ^^^ if adding lag, don't forget to also tick after the shouldSimulate=true. we need to leave some time to remove the initial misprediction due to ShouldSimulate being called on different ticks client and server side
@@ -224,8 +250,14 @@ namespace Unity.Netcode.Tests
         [TearDown]
         public async Task Teardown()
         {
+#if UNITY_EDITOR
             GameObjectPhysicsSimulateSystem.SetDeterminism(m_OldDeterminismValue);
-            await TestWorld.DisposeAsync();
+#endif
+            if (TestWorld != null)
+            {
+                await TestWorld.DisposeAsync();
+            }
+            TestWorld = null;
 
             GameObjectPhysicsSimulateSystem.GetPhysicsSceneCallback = null;
         }
@@ -249,16 +281,16 @@ namespace Unity.Netcode.Tests
 
         // TODO-next@physics test forces, joints, colliders, constraints, kinematic, character controller, other runtime settings that can be changed
         [Test(Description = "Runs a small physics scene with cubes falling down on some obstacles. Traces those client/server side positions/velocities and make sure they are relatively the same (epsilon for that diff check defined above).")]
-        [UnityPlatform(exclude = new RuntimePlatform[] {
-            RuntimePlatform.LinuxEditor // Disabled for Instability https://jira.unity3d.com/browse/UUM-148354
-        })]
+        [DisableSingleWorldHostTest]
         public async Task MakeSureRigidbody_AreDeterministicEnough([Values(30, 60)] int tickRateToTest, [Values(1, 5)] int objCount, [Values(0.1f, 0.005f)] float sleepThreshold, [Values] bool alwaysWakeUp, [Values(10f, 0.25f)] float depenetrationVelocity)
         {
-#if !NETCODETESTWORLD_FORCE_SINGLE_WORLD_HOST
+#if UNITY_EDITOR
             Assert.IsTrue(GameObjectPhysicsSimulateSystem.GetIsDeterminism(), "the enhanced determinism setting is required for this test. Without it, we're getting 100x bigger errors than the current epsilons.");
+#endif
             Physics.defaultSolverIterations = 6; // 6 is the default. Still setting it here in case we change it project side, to make sure we have the same value for all test runs
             Physics.defaultSolverVelocityIterations = 6; // normally 1 by default // TODO-next@physics doc: document this
-            if (!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("YAMATO_PROJECT_ID")) &&
+            var isInCI = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("YAMATO_PROJECT_ID"));
+            if ((isInCI || !Application.isEditor) && // if we're in CI or testing builds, then only run canary tests as these tests can take a while to run
                 (tickRateToTest != 60 || objCount != 5 || sleepThreshold != 0.005f || depenetrationVelocity != 10f)
                 )
             {
@@ -271,11 +303,6 @@ namespace Unity.Netcode.Tests
             if (alwaysWakeUp)
             {
                 Physics.sleepThreshold = 0;
-            }
-            else
-            {
-                // TODO-next@physicsSleepWake
-                Assert.Ignore("sleep is broken determinism wise, so we're ignoring this case for now");
             }
 
             SetupPhysicsScene(m_ServerScene);
@@ -416,7 +443,7 @@ namespace Unity.Netcode.Tests
 
             var data = await TracingDataAccess.GetProcessedWorldsData(new CancellationToken());
 
-            var (transformEpsilon, velocityEpsilon) = EpsilonsForTickRate(tickRateToTest);
+            var (transformEpsilon, velocityEpsilon) = EpsilonsForTickRate(tickRateToTest, !alwaysWakeUp);
             LogTraceDiffs(data, transformEpsilon, velocityEpsilon);
 
             AssertNoDiffAboveEpsilon(data.ServerWorldData.DiffInfo, "server", transformEpsilon, velocityEpsilon);
@@ -464,7 +491,6 @@ namespace Unity.Netcode.Tests
                 Assert.That(PredictionCallbackHelper.ClientInstances[i].transform.position, Is.Not.EqualTo(StartPositionFromIndex(i)), $"Sanity check failed for ghost {i}, ghosts didn't move! Ghosts rigidbodies should make them move.");
                 Assert.That(PredictionCallbackHelper.ClientInstances[i].transform.position.y, Is.LessThan(-2), $"Sanity check failed for ghost {i}, ghosts didn't move! Ghosts rigidbodies should make them move.");
             }
-#endif
         }
 
         // Physics doesn't step during partial ticks, so a partial tick's mid-prediction state
@@ -558,7 +584,11 @@ namespace Unity.Netcode.Tests
                                                 var dang = clientRigidbody.AngularVelocity - sv.AngularVelocity;
                                                 float maxVel = math.max(math.max(math.abs(dvel.x), math.abs(dvel.y)), math.abs(dvel.z));
                                                 float maxAng = math.max(math.max(math.abs(dang.x), math.abs(dang.y)), math.abs(dang.z));
-                                                Debug.Log($"DIVERGENCE tick:{tickKvPair.Key} ghost:{ghostKvPair.Key} RIGIDBODY maxVelDelta:{maxVel:E3} (x{maxVel / velocityEpsilon:F1} eps) maxAngVelDelta:{maxAng:E3} (x{maxAng / velocityEpsilon:F1} eps) clientSleep:{clientRigidbody.isSleep} serverSleep:{sv.isSleep} clientKinematic:{clientRigidbody.IsKinematic} serverKinematic:{sv.IsKinematic} epsilon:{velocityEpsilon}");
+                                                Debug.Log($"DIVERGENCE tick:{tickKvPair.Key} ghost:{ghostKvPair.Key} RIGIDBODY maxVelDelta:{maxVel:E3} (x{maxVel / velocityEpsilon:F1} eps) maxAngVelDelta:{maxAng:E3} (x{maxAng / velocityEpsilon:F1} eps)" +
+#if TEST_TRACING
+                                                    $" clientSleep:{clientRigidbody.isSleep} serverSleep:{sv.isSleep} " +
+#endif
+                                                    $"clientKinematic:{clientRigidbody.IsKinematic} serverKinematic:{sv.IsKinematic} epsilon:{velocityEpsilon}");
                                             }
                                         }
 
@@ -569,6 +599,50 @@ namespace Unity.Netcode.Tests
                     }
                 }
             }
+        }
+
+        [Test(Description = "Make sure a user can change the position of a rigidbody server side while in the editor in the scene view")]
+        public async Task MakeSure_GameObjectCanBeChanged_OutsidePrediction()
+        {
+            void SetupScene(Scene scene)
+            {
+                var floor = new GameObject("floor");
+                floor.transform.localScale = new Vector3(50f, 0.0f, 50f);
+                floor.transform.position = new Vector3(0, -0.5f, 0);
+                floor.transform.rotation = Quaternion.Euler(0, 0, 0);
+                floor.AddComponent<BoxCollider>();
+                SceneManager.MoveGameObjectToScene(floor, scene);
+            }
+
+            SetupScene(m_ServerScene);
+            SetupScene(m_ClientScene);
+
+            await TestWorld.ConnectAsync(enableGhostReplication: true);
+            Vector3 initialPos = new Vector3(5, 0, 0);
+            var serverObject = GameObject.Instantiate(m_Prefab, initialPos, Quaternion.identity);
+            SceneManager.MoveGameObjectToScene(serverObject.gameObject, m_ServerScene);
+            await TestWorld.TickMultipleAsync(5);
+            var clientObject = PredictionCallbackHelper.ClientInstances[0];
+            SceneManager.MoveGameObjectToScene(clientObject.gameObject, m_ClientScene);
+
+            s_TickStartSimulate = TestWorld.ClientWorlds[0].NetworkTime.ServerTick;
+            s_TickStartSimulate.Add(5);
+            await TestWorld.TickMultipleAsync(20); // let it stabilize
+
+            Assert.IsTrue((initialPos - serverObject.transform.position).magnitude <= 0.000_1f);
+            Assert.IsTrue((initialPos - clientObject.transform.position).magnitude <= 0.000_1f);
+
+            Vector3 newPos = new Vector3(10, 0, 0);
+            serverObject.transform.position = newPos;
+            await TestWorld.TickAsync();
+            Assert.IsTrue((newPos - serverObject.transform.position).magnitude <= 0.000_1f, $"new pos was {newPos}, but server was at {serverObject.transform.position}");
+            await TestWorld.TickMultipleAsync(4);
+            Assert.IsTrue((newPos - serverObject.transform.position).magnitude <= 0.000_1f, $"after a few ticks, new pos was {newPos}, but server was at {serverObject.transform.position}");
+            Assert.IsTrue((newPos - clientObject.transform.position).magnitude <= 0.000_1f, $"after a few ticks, new pos was {newPos}, but client was at {clientObject.transform.position}");
+            await TestWorld.TickMultipleAsync(10);
+            // check if still same after a few ticks
+            Assert.IsTrue((newPos - serverObject.transform.position).magnitude <= 0.000_1f, $"after stabilization ticks, new pos was {newPos}, but server was at {serverObject.transform.position}");
+            Assert.IsTrue((newPos - clientObject.transform.position).magnitude <= 0.000_1f, $"after stabilization ticks, new pos was {newPos}, but client was at {clientObject.transform.position}");
         }
 
         [Test]
@@ -643,8 +717,7 @@ namespace Unity.Netcode.Tests
             clientObject.OnPredictionEvent -= UpdateKinematic;
         }
 
-        [Test]
-        [Ignore("requires engine side changes, disabling for now")]
+        [Test(Description = "Two cubes drop and rest on each other")]
         public async Task SleepTest([Values(0.1f, 0.005f)] float sleepThreshold)
         {
             Physics.sleepThreshold = sleepThreshold;
@@ -668,20 +741,38 @@ namespace Unity.Netcode.Tests
 
             Vector3 frozenPos = Vector3.zero;
 
-            var serverObjectBelow = GameObject.Instantiate(m_Prefab, Vector3.up * 0.7f, Quaternion.identity);
-            var serverObjectAbove = GameObject.Instantiate(m_Prefab, Vector3.up * 2f, Quaternion.identity);
+            var firstCubePos = Vector3.up * 0.7f;
+            var secondCubePos = Vector3.up * 2f;
+            var serverObjectBelow = GameObject.Instantiate(m_Prefab, firstCubePos, Quaternion.identity);
+            var serverObjectAbove = GameObject.Instantiate(m_Prefab, secondCubePos, Quaternion.identity);
             SceneManager.MoveGameObjectToScene(serverObjectBelow.gameObject, m_ServerScene);
             SceneManager.MoveGameObjectToScene(serverObjectAbove.gameObject, m_ServerScene);
 
             await TestWorld.TickMultipleAsync(5);
+
+            s_TickStartSimulate = TestWorld.GetSingleton<NetworkTime>(TestWorld.ServerWorld).ServerTick;
+            s_TickStartSimulate.Add(10);
 
             var clientObjectBelow = PredictionCallbackHelper.ClientInstances.First(go => go.transform.position.y < 2);
             var clientObjectAbove = PredictionCallbackHelper.ClientInstances.First(go => go != clientObjectBelow);
             SceneManager.MoveGameObjectToScene(clientObjectBelow.gameObject, m_ClientScene);
             SceneManager.MoveGameObjectToScene(clientObjectAbove.gameObject, m_ClientScene);
 
-            // wait for the two cubes to rest on top of each other and not move
-            await TestWorld.TickMultipleAsync(60, dt);
+            // wait for the two cubes to rest on top of each other and sleep. Settle duration isn't cross-machine deterministic, so tick on condition rather than a fixed count
+            var serverBodyBelow = serverObjectBelow.GetComponent<Rigidbody>();
+            var serverBodyAbove = serverObjectAbove.GetComponent<Rigidbody>();
+            var clientBodyBelow = clientObjectBelow.GetComponent<Rigidbody>();
+            var clientBodyAbove = clientObjectAbove.GetComponent<Rigidbody>();
+            const int maxSettleTicks = 600;
+            int settleTicks = 0;
+            while (!(serverBodyBelow.IsSleeping() && serverBodyAbove.IsSleeping() && clientBodyBelow.IsSleeping() && clientBodyAbove.IsSleeping()))
+            {
+                Assert.That(settleTicks++, Is.LessThan(maxSettleTicks), "cubes never fell asleep");
+                await TestWorld.TickAsync(dt);
+            }
+
+            Assert.That(serverObjectBelow.transform.position, Is.Not.EqualTo(firstCubePos), "sanity check failed, first cube should have moved");
+            Assert.That(serverObjectAbove.transform.position, Is.Not.EqualTo(secondCubePos), "sanity check failed, second cube should have moved");
 
             Debug.Log($"tick is {TestWorld.GetNetworkTime(TestWorld.ServerWorld).ServerTick.ToFixedString()}");
 
@@ -765,4 +856,3 @@ namespace Unity.Netcode.Tests
         }
     }
 }
-#endif

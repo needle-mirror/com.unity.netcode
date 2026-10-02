@@ -439,9 +439,9 @@ namespace Unity.Netcode.LowLevel.Unsafe
         /// <param name="numBits">Number of bits to copy</param>
         public static void CopyToChangeMask(IntPtr bitData, uint src, int offset, int numBits)
         {
-            Assertions.Assert.IsTrue(offset >= 0);
-            Assertions.Assert.IsTrue(numBits >= 0);
-            Assertions.Assert.IsTrue(numBits <= 32);
+            UnityEngine.Assertions.Assert.IsTrue(offset >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(numBits >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(numBits <= 32);
             //Expect the src[31:numBits] to be equals to 0.
             var bits = (uint*)bitData;
             int idx = offset >> 5;
@@ -470,8 +470,8 @@ namespace Unity.Netcode.LowLevel.Unsafe
         /// <param name="numBits">Number of bits</param>
         public static void ResetChangeMask(IntPtr bitData, int offset, int numBits)
         {
-            Assertions.Assert.IsTrue(offset >= 0);
-            Assertions.Assert.IsTrue(numBits >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(offset >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(numBits >= 0);
             var bits = (uint*)bitData;
             int idx = offset >> 5;
             int bitIdx = offset & 0x1f;
@@ -525,7 +525,7 @@ namespace Unity.Netcode.LowLevel.Unsafe
         /// <param name="offset">Offset to reset bit</param>
         static internal void ResetChangeMaskBit(IntPtr bitData, int offset)
         {
-            Assertions.Assert.IsTrue(offset >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(offset >= 0);
             var bits = (uint*)bitData;
             int idx = offset >> 5;
             int bitIdx = offset & 0x1f;
@@ -542,8 +542,8 @@ namespace Unity.Netcode.LowLevel.Unsafe
         /// <returns>Extracted unsigned integer</returns>
         public static uint CopyFromChangeMask(IntPtr bitData, int offset, int numBits)
         {
-            Assertions.Assert.IsTrue(offset >= 0);
-            Assertions.Assert.IsTrue(numBits >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(offset >= 0);
+            UnityEngine.Assertions.Assert.IsTrue(numBits >= 0);
             var bits = (uint*)bitData;
             int idx = offset >> 5;
             int bitIdx = offset & 0x1f;

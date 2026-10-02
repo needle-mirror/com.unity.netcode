@@ -179,13 +179,17 @@ namespace Tests.Editor
 
         }
 
-        [Test(Description = "Test that accessing the result of tracing works after the ecs worlds have been disposed.")]
+        [Test(Description = "Test that accessing the result of tracing works after the ecs worlds have been disposed: " +
+                            "the data they processed is handed over without processing it again, and their raw traces still process.")]
         public async Task TracingTestProcessingOutsidePlaymode()
         {
             m_TestWorld.TickMultiple(2);
+            Assert.IsNotNull(await TracingDataAccess.GetProcessedWorldsData());
             m_TestWorld.DisposeServerWorld();
             m_TestWorld.DisposeAllClientWorlds();
+            Assert.IsTrue(TracingDataAccess.IsProcessed, "The processed data handed over by the worlds is still current");
 
+            TracingDataAccess.DisposeProcessedWorldData();
             var processedWorldData = await TracingDataAccess.GetProcessedWorldsData();
 
             Assert.IsTrue(processedWorldData.ClientWorldData.PerFrameData.Count > 0, "Test should have traced some frames on the client");
@@ -919,21 +923,48 @@ namespace Tests.Editor
             Assert.IsTrue(processedWorldData.ServerWorldData.TickIDs.Count > 1, "Server should have more than one trace");
         }
 
-        [Test (Description = "Tracing is paused after calling GetProcessedWorldsData and resumed after calling DisposeProcessedWorldData")]
+        [Test(Description = "Processing spread over several frames completes, and a new processing interrupts the one in flight. " +
+                            "When the worlds go away mid-processing (play mode exit) it returns no data without logging an error, " +
+                            "the traces handed over by the destroyed worlds still process, and freeing them (play mode entry) interrupts that processing. " +
+                            "A compacting GC runs every frame, so the in-flight processing state moves in memory (CoreCLR).")]
         public async Task ProcessingWorksOverMultipleFrames()
         {
             TracingDataAccess.m_ForceProcessingOverMultipleFrames = true;
+            EditorApplication.update += CompactHeap;
             try
             {
                 m_TestWorld.TickMultiple(4);
-                var processedWorldData = await TracingDataAccess.GetProcessedWorldsData();
-                Assert.IsNotNull(processedWorldData);
+                var superseded = TracingDataAccess.GetProcessedWorldsData();
+                var processedWorldData = TracingDataAccess.GetProcessedWorldsData();
+                Assert.IsNull(await superseded);
+                Assert.IsNotNull(await processedWorldData);
+                Assert.IsTrue(
+                    TracingDataAccess.Config.Data.m_IsReadingRawTraces,
+                    "The interrupted processing must not release the traces read by the new one.");
+
+                TracingDataAccess.DisposeProcessedWorldData();
+                m_TestWorld.TickMultiple(4);
+                var interrupted = TracingDataAccess.GetProcessedWorldsData();
+                await Task.Yield();
+                m_TestWorld.DisposeServerWorld();
+                m_TestWorld.DisposeAllClientWorlds();
+                Assert.IsNull(await interrupted);
+                Assert.IsNotNull(await TracingDataAccess.GetProcessedWorldsData());
+
+                TracingDataAccess.DisposeProcessedWorldData();
+                var freed = TracingDataAccess.GetProcessedWorldsData();
+                await Task.Yield();
+                TracingDataAccess.DisposeAllWorldData();
+                Assert.IsNull(await freed);
             }
             finally
             {
                  TracingDataAccess.m_ForceProcessingOverMultipleFrames = false;
+                 EditorApplication.update -= CompactHeap;
             }
         }
+
+        static void CompactHeap() => GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
 
         struct TestJob : IJob
         {
@@ -962,26 +993,24 @@ namespace Tests.Editor
     }
 
     /// <summary>
-    /// EditMode coverage for <see cref="SelectTracingTargetWindow"/>: tab/category display, Tracing.json persistence,
-    /// and search filtering (uses internal editor APIs exercised by <c>Unity.Netcode.Editor.Tests</c>).
+    /// EditMode coverage for <see cref="SelectTracingTargetWindow"/>: tab/category display, column filters, the
+    /// Selected tab following <see cref="TracingTargetStore"/>, and search filtering.
     /// </summary>
     [TestFixture]
     internal class SelectTracingTargetWindowEditModeTests
     {
-        const string k_MainStyleSheetGuid = "67b936a114f34ef58ad86e624cece4b2";
-        const string k_VariablesDarkSheetGuid = "22021193a5a54b5b97583f4fcec65e5e";
-        const string k_VariablesLightSheetGuid = "a51d6f89764f4b15a736fdd72e8a5c68";
-
-        TracingTargetSelectionFile m_BackupSelection;
+        string m_SettingsBackup;
         SelectTracingTargetWindow m_Window;
 
         [SetUp]
         public void SetUp()
         {
-            m_BackupSelection = CloneSelection(NetcodeTracingTargetSettings.GetSelection());
-            NetcodeTracingTargetSettings.SaveSelection(new TracingTargetSelectionFile());
+            // The window restores the active tab and column filters from TracingToolUserSettings on
+            // CreateGUI; snapshot everything and start from first-run defaults.
+            m_SettingsBackup = TracingToolUserSettings.instance.CaptureStateForTests();
+            TracingToolUserSettings.instance.ResetStateToDefaultForTests();
+
             m_Window = ScriptableObject.CreateInstance<SelectTracingTargetWindow>();
-            AssignStyleSheetsFromPackageGuids(m_Window);
             m_Window.CreateGUI();
             // Attach a panel so the MultiColumnTreeView creates row elements (needed for row toggle UI test).
             m_Window.Show();
@@ -997,7 +1026,7 @@ namespace Tests.Editor
                 m_Window = null;
             }
 
-            NetcodeTracingTargetSettings.SaveSelection(m_BackupSelection ?? new TracingTargetSelectionFile());
+            TracingToolUserSettings.instance.RestoreStateForTests(m_SettingsBackup);
         }
 
         [Test]
@@ -1087,24 +1116,6 @@ namespace Tests.Editor
                 Assert.IsFalse(TracingTargetTypes.IsPredictionSystem(injectTemporalCoherence),
                     "Fixed-step systems without ordering against the physics group are not moved by netcode physics.");
             }
-        }
-
-        [Test]
-        public void NonPredictedSystem_IsSelectable_OnceThePredictedFilterIsDisabled()
-        {
-            ClickTab("Systems");
-            CollectionAssert.DoesNotContain(EnumerateDisplayedTypes(m_Window).ToList(), typeof(GhostSendSystem),
-                "GhostSendSystem is outside the prediction loop; the default Predicted filter hides it.");
-
-            // The Predicted column is informative only; reaching a non-predicted system goes through the filter.
-            m_Window.ColumnFilters.SetColumnFilterEnabled(TracingColumnFilters.k_ColumnTracingPredicted, false);
-            CollectionAssert.Contains(EnumerateDisplayedTypes(m_Window).ToList(), typeof(GhostSendSystem));
-
-            m_Window.SetSelected(typeof(GhostSendSystem), TracingTargetKind.System, true);
-            var saved = NetcodeTracingTargetSettings.GetSelection();
-            Assert.IsTrue(saved.entries.Exists(e => e.assemblyQualifiedName == typeof(GhostSendSystem).AssemblyQualifiedName),
-                "A non-predicted system must be selectable for tracing once the filter is disabled.");
-            m_Window.SetSelected(typeof(GhostSendSystem), TracingTargetKind.System, false);
         }
 
         [Test]
@@ -1235,77 +1246,25 @@ namespace Tests.Editor
         }
 
         [Test]
-        public void GhostInstance_SelectsLikeAnyOtherComponent_AndOnlyTogglesItsVisibility()
+        public void SelectedTab_FollowsTheStore()
         {
-            // GhostInstance is always traced by the backend; selecting it only makes the views show it.
             ClickTab("Selected");
-            CollectionAssert.DoesNotContain(EnumerateDisplayedTypes(m_Window).ToList(), typeof(GhostInstance),
-                "An unselected GhostInstance must not show on the Selected tab.");
-            Assert.IsFalse(TracingWindowUtility.IsGhostInstanceSelected(),
-                "An unselected GhostInstance must report unselected to the views.");
+            Assert.AreEqual(0, GetDisplayedEntryCount(m_Window));
+            // SetUp's CreateGUI() plus Show() build the window twice; the store notifications update the latest build.
+            var selectedTab = m_Window.rootVisualElement.Query<Tab>("tracing-tab-Selected").Last();
 
-            m_Window.SetSelected(typeof(GhostInstance), TracingTargetKind.Component, true);
-            // A second component guarantees SetTypesToTrace initializes the trace-request sets.
-            m_Window.SetSelected(typeof(LocalTransform), TracingTargetKind.Component, true);
-            var saved = NetcodeTracingTargetSettings.GetSelection();
-            Assert.IsTrue(saved.entries.Exists(e => e.assemblyQualifiedName == typeof(GhostInstance).AssemblyQualifiedName),
-                "A selected GhostInstance must persist in the tracing selection like any other component.");
+            // A predicted system and an unmanaged component: the default column filters keep both visible.
+            var types = new[] { typeof(GhostOwner), typeof(PredictedSimulationSystemGroup) };
+            TracingTargetStore.SetSelected(types, true);
+            Assert.That(EnumerateDisplayedTypes(m_Window), Is.EqualTo(types), "rows follow the store in selection order");
+            Assert.AreEqual("Selected (2)", selectedTab.label);
 
-            // SetSelected bypasses the row toggles' refresh, so re-enter the tab to rebuild its rows.
-            ClickTab("All");
-            ClickTab("Selected");
-            CollectionAssert.Contains(EnumerateDisplayedTypes(m_Window).ToList(), typeof(GhostInstance),
-                "A selected GhostInstance must show on the Selected tab.");
+            TracingTargetStore.SetSelected(typeof(GhostOwner), false);
+            Assert.That(EnumerateDisplayedTypes(m_Window), Is.EqualTo(new[] { typeof(PredictedSimulationSystemGroup) }));
+            Assert.AreEqual("Selected (1)", selectedTab.label);
 
-            TracingWindowUtility.SetTypesToTrace();
-            Assert.IsTrue(TracingWindowUtility.IsGhostInstanceSelected(),
-                "A selected GhostInstance must report selected to the views.");
-            Assert.IsFalse(TracingDataAccess.Config.Data.RequiredTypesToTrace.Contains(ComponentType.ReadWrite<GhostInstance>()),
-                "GhostInstance must never join the trace request; the backend always traces it.");
-            Assert.IsFalse(TracingDataAccess.Config.Data.OptionalTypesToTrace.Contains(ComponentType.ReadWrite<GhostInstance>()),
-                "GhostInstance must never join the trace request; the backend always traces it.");
-
-            m_Window.SetSelected(typeof(GhostInstance), TracingTargetKind.Component, false);
-            TracingWindowUtility.SetTypesToTrace();
-            Assert.IsFalse(TracingWindowUtility.IsGhostInstanceSelected(),
-                "Deselecting GhostInstance must hide it from the views again.");
-        }
-
-        [Test]
-        public void SelectAndDeselect_PersistsToTracingSettings()
-        {
-            var key = typeof(LocalTransform).AssemblyQualifiedName;
-
-            m_Window.SetSelected(typeof(LocalTransform), TracingTargetKind.Component, true);
-            var afterSelect = NetcodeTracingTargetSettings.GetSelection();
-            Assert.That(afterSelect.entries, Is.Not.Null);
-            Assert.That(afterSelect.entries.Exists(e => e.assemblyQualifiedName == key), $"Tracing selection should contain {typeof(LocalTransform).AssemblyQualifiedName} after select.");
-
-            m_Window.SetSelected(typeof(LocalTransform), TracingTargetKind.Component, false);
-            var afterClear = NetcodeTracingTargetSettings.GetSelection();
-            Assert.That(afterClear.entries, Is.Not.Null);
-            Assert.IsFalse(afterClear.entries.Exists(e => e.assemblyQualifiedName == typeof(LocalTransform).AssemblyQualifiedName), "Tracing selection should no longer contain the type after deselect.");
-        }
-
-        [Test]
-        public void ComponentSelection_RequiredFilter_PersistsToTracingSettings()
-        {
-            var key = typeof(LocalTransform).AssemblyQualifiedName;
-
-            m_Window.SetSelected(typeof(LocalTransform), TracingTargetKind.Component, true);
-            var defaultEntry = NetcodeTracingTargetSettings.GetSelection().entries.Find(e => e.assemblyQualifiedName == key);
-            Assert.NotNull(defaultEntry);
-            Assert.IsFalse(defaultEntry.required, "Newly selected components default to Optional (required=false).");
-
-            m_Window.SetComponentTracingRequirement(typeof(LocalTransform), true);
-            var afterRequired = NetcodeTracingTargetSettings.GetSelection().entries.Find(e => e.assemblyQualifiedName == key);
-            Assert.NotNull(afterRequired);
-            Assert.IsTrue(afterRequired.required);
-
-            m_Window.SetComponentTracingRequirement(typeof(LocalTransform), false);
-            var afterOptional = NetcodeTracingTargetSettings.GetSelection().entries.Find(e => e.assemblyQualifiedName == key);
-            Assert.NotNull(afterOptional);
-            Assert.IsFalse(afterOptional.required);
+            TracingTargetStore.SetRequired(typeof(GhostOwner), true);
+            Assert.AreEqual(2, GetDisplayedEntryCount(m_Window), "marking an unselected component required selects it");
         }
 
         [Test]
@@ -1627,52 +1586,6 @@ namespace Tests.Editor
                 var kindFilterMatches = SelectTracingTargetWindow.SearchMatchesComponentKindFilter(query, shape);
                 Assert.IsTrue(nameMatches || kindFilterMatches, $"Type {type.FullName} should match '{query}' by full-name substring (same as PassesSearch) or by tag/data kind filter; shape={shape}.");
             }
-        }
-
-        static void AssignStyleSheetsFromPackageGuids(SelectTracingTargetWindow window)
-        {
-            var so = new SerializedObject(window);
-            AssignIfMissing(so, "m_StyleSheet", k_MainStyleSheetGuid);
-            AssignIfMissing(so, "m_VariablesDarkSheet", k_VariablesDarkSheetGuid);
-            AssignIfMissing(so, "m_VariablesLightSheet", k_VariablesLightSheetGuid);
-            so.ApplyModifiedPropertiesWithoutUndo();
-        }
-
-        static void AssignIfMissing(SerializedObject so, string propertyName, string guid)
-        {
-            var prop = so.FindProperty(propertyName);
-            Assert.NotNull(prop, $"Missing serialized property {propertyName} on SelectTracingTargetWindow.");
-            if (prop.objectReferenceValue != null)
-            {
-                return;
-            }
-
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            Assert.IsFalse(string.IsNullOrEmpty(path), $"Could not resolve stylesheet guid {guid}");
-            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path);
-            Assert.NotNull(sheet, $"Could not load StyleSheet at {path}");
-            prop.objectReferenceValue = sheet;
-        }
-
-        static TracingTargetSelectionFile CloneSelection(TracingTargetSelectionFile src)
-        {
-            var dst = new TracingTargetSelectionFile();
-            if (src?.entries == null)
-            {
-                return dst;
-            }
-
-            foreach (var e in src.entries)
-            {
-                dst.entries.Add(new TracingTargetSelectionEntry
-                {
-                    assemblyQualifiedName = e.assemblyQualifiedName,
-                    kind = e.kind,
-                    required = e.required
-                });
-            }
-
-            return dst;
         }
 
         void ClickTab(string tabName)

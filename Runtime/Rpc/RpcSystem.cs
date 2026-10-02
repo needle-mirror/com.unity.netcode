@@ -6,7 +6,7 @@ using Unity.Entities;
 using Unity.Netcode.LowLevel.Unsafe;
 using Unity.Networking.Transport;
 using System.Runtime.InteropServices;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst.CompilerServices;
 using Unity.Burst.Intrinsics;
 using Unity.Netcode.EntitiesInternalAccess;
@@ -215,15 +215,15 @@ namespace Unity.Netcode
 #else
         internal
 #endif // NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
-            static Entity ExecuteCreateRequestComponentWithAutoInvoke<TActionSerializer, TActionRequest>(ref Parameters parameters, RemoteInvokeID autoInvokeId)
-                where TActionRequest : unmanaged, IRemote
+            static Entity ExecuteCreateRequestComponentWithAutoInvoke<TActionSerializer, TActionRequest>(ref Parameters parameters, RPCInvokeID autoInvokeId)
+                where TActionRequest : unmanaged, ICustomMessage
                 where TActionSerializer : struct, IRpcCommandSerializer<TActionRequest>
         {
             var entity = ExecuteCreateRequestComponent<TActionSerializer, TActionRequest>(ref parameters);
 
             if (autoInvokeId.IsValid())
             {
-                parameters.CommandBuffer.AddComponent(parameters.JobIndex, entity, new RemoteAutoInvoke { invokeType = autoInvokeId });
+                parameters.CommandBuffer.AddComponent(parameters.JobIndex, entity, new RPCAutoInvoke { invokeType = autoInvokeId });
             }
 
             return entity;

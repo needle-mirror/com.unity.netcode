@@ -12,11 +12,13 @@ namespace Unity.Netcode
 {
     /// <summary>
     /// Use this component to signal whether you want Netcode to smooth your single world host transforms for you or not.
-    /// Added by default on host, but can be stripped in the GhostAuthoring component or by disabling this component.
+    /// Added on ghosts while in single world host mode if enabled on your prefab, but can be stripped in the GhostAuthoring component or by disabling this component.
     /// Not applicable to binary worlds - this component simply will not be added to ghosts on them.
     /// Note: This WriteGroup overrides smoothing applied by Unity.Physics.
     /// </summary>
+#pragma warning disable 0618 // Write groups are obsolete; will be removed in Entities 7.0
     [WriteGroup(typeof(LocalToWorld))]
+#pragma warning restore 0618
     public struct NetcodeSmoothHostLocalToWorld : IComponentData
     {
         internal float3 LastPosition;

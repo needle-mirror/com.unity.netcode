@@ -30,16 +30,10 @@ namespace Unity.Netcode.Editor.Tracing
         internal const string k_NamespaceFilterPatternGenerated = "*Generated*";
 
         // Which values are hidden per column, empty means all column values are shown.
-        // Tracing can only capture prediction-loop systems and unmanaged component values,
-        // so the Predicted and Unmanaged filters start enabled to hide the rest.
-        readonly Dictionary<string, HashSet<string>> m_HiddenValuesByColumn = new(StringComparer.Ordinal)
-        {
-            { k_ColumnTracingPredicted, new HashSet<string>(StringComparer.Ordinal) { k_PredictedFilterValueNotPredicted } },
-            { k_ColumnTracingUnmanaged, new HashSet<string>(StringComparer.Ordinal) { k_UnmanagedFilterValueManaged } }
-        };
+        readonly Dictionary<string, HashSet<string>> m_HiddenValuesByColumn = new(StringComparer.Ordinal);
 
         // Whether the column filter is enabled for the particular column
-        readonly HashSet<string> m_EnabledColumns = new(StringComparer.Ordinal) { k_ColumnTracingPredicted, k_ColumnTracingUnmanaged };
+        readonly HashSet<string> m_EnabledColumns = new(StringComparer.Ordinal);
 
         /// <summary>Raised with the column name after that column's filter state changed.</summary>
         public event Action<string> Changed;
@@ -108,6 +102,53 @@ namespace Unity.Netcode.Editor.Tracing
                 && typeNamespace.IndexOf("Generated", StringComparison.OrdinalIgnoreCase) >= 0;
         }
 
+        public void LoadFromSettings()
+        {
+            m_HiddenValuesByColumn.Clear();
+            m_EnabledColumns.Clear();
+            foreach (var entry in TracingToolUserSettings.instance.ColumnFilters)
+            {
+                if (entry == null || !IsColumnValueFilterable(entry.columnName))
+                {
+                    continue;
+                }
+
+                if (entry.enabled)
+                {
+                    m_EnabledColumns.Add(entry.columnName);
+                }
+
+                if (entry.hiddenValues != null && entry.hiddenValues.Count > 0)
+                {
+                    m_HiddenValuesByColumn[entry.columnName] =
+                        new HashSet<string>(entry.hiddenValues, StringComparer.Ordinal);
+                }
+            }
+        }
+
+        void SaveToSettings()
+        {
+            var entries = new List<TracingColumnFilterEntry>(k_FilterableColumns.Length);
+            foreach (var columnName in k_FilterableColumns)
+            {
+                var entry = new TracingColumnFilterEntry
+                {
+                    columnName = columnName,
+                    enabled = m_EnabledColumns.Contains(columnName),
+                };
+                if (m_HiddenValuesByColumn.TryGetValue(columnName, out var hiddenValues))
+                {
+                    entry.hiddenValues.AddRange(hiddenValues);
+                    // Stable order keeps the saved asset diff-friendly.
+                    entry.hiddenValues.Sort(StringComparer.Ordinal);
+                }
+
+                entries.Add(entry);
+            }
+
+            TracingToolUserSettings.instance.SetColumnFilters(entries);
+        }
+
         public void SetColumnFilterEnabled(string columnName, bool enabled)
         {
             if (!IsColumnValueFilterable(columnName))
@@ -118,6 +159,7 @@ namespace Unity.Netcode.Editor.Tracing
             var changed = enabled ? m_EnabledColumns.Add(columnName) : m_EnabledColumns.Remove(columnName);
             if (changed)
             {
+                SaveToSettings();
                 Changed?.Invoke(columnName);
             }
         }
@@ -184,6 +226,7 @@ namespace Unity.Netcode.Editor.Tracing
                 m_EnabledColumns.Remove(columnName);
             }
 
+            SaveToSettings();
             Changed?.Invoke(columnName);
         }
     }

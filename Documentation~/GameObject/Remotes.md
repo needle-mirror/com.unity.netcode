@@ -3,7 +3,7 @@
 
 Remotes provide an [RPC](../rpcs.md) backed mechanism for sending state between connections.
 
-You can declare remotes as an attribute using [Remote], or as a struct by extending [IRemote](../../api/Unity.NetCode.IRemote.html).
+You can declare remotes as an attribute using [Remote], or as a struct by extending [IRemote](../../api/Unity.Netcode.IRemote.html).
 
 # Using the [Remote] attribute
 
@@ -52,7 +52,7 @@ public struct ExampleRemote : IRemote
 }
 ```
 
-Once declared, remotes can be invoked by calling [Invoke](../../api/Unity.NetCode.Remote.html#Unity_NetCode_Remote_Invoke__1___0_), passing in the instance you wish to transmit.
+Once declared, remotes can be invoked by calling [Invoke](../../api/Unity.Netcode.Remote.html#Unity_Netcode_Remote_Invoke__1___0_), passing in the instance you wish to transmit.
 
 ```c#
 Netcode.Remote.Invoke<ExampleRemote>(new ExampleRemote{intDatra=5,shortData=6});
@@ -64,7 +64,7 @@ Remotes will be invoked on all connections in all worlds by default, or you can 
 Netcode.Remote.Invoke<ExampleRemote>(new ExampleRemote{intDatra=5,shortData=6}, Netcode.m_Instance.m_Client.Connection);
 ```
 
-Remotes can be queried by calling [Query](../../api/Unity.NetCode.Remote.html#Unity_NetCode_Remote_Query__1) and providing the type you wish to query. The function returns all remotes of that type received since a query for that type was last called.
+Remotes can be queried by calling [Query](../../api/Unity.Netcode.Remote.html#Unity_Netcode_Remote_Query__1) and providing the type you wish to query. The function returns all remotes of that type received since a query for that type was last called.
 
 ```c#
 var allRemotes = Netcode.Remote.Query<ExampleRemote>();

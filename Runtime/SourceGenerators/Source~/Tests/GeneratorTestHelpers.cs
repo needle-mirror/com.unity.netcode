@@ -53,6 +53,11 @@ namespace Unity.Netcode.GeneratorTests
         {
             m_Options[key] = value;
         }
+
+        public void Remove(string key)
+        {
+            m_Options.Remove(key);
+        }
     }
 
     class TestConfigOptionProvider : AnalyzerConfigOptionsProvider
@@ -79,7 +84,12 @@ namespace Unity.Netcode.GeneratorTests
     static class GeneratorTestHelpers
     {
         public const string GeneratedAssemblyName = "Unity.Netcode.Test";
-        public const string OutputFolder = "TestOutput";
+
+        /// <summary>
+        /// Randomly generated temp filepath where we can add generated files and logs during test runs.
+        /// <see cref="TestOutputCleanupFixture"/> will delete the folder after the test run.
+        /// </summary>
+        public static readonly string OutputFolder = Path.Combine(Path.GetTempPath(), $"TestOutput-{Guid.NewGuid():N}");
         public static Compilation CreateCompilation(params SyntaxTree[] tree)
         {
             return CreateCompilationWithPreProcessorSymbols([], tree);
@@ -126,7 +136,7 @@ namespace Unity.Netcode.GeneratorTests
             public override string Path => m_Path;
         }
 
-        public static GeneratorDriver CreateGeneratorDriver(Dictionary<string, string>? customOptions = null)
+        public static GeneratorDriver CreateGeneratorDriver(Dictionary<string, string>? customOptions = null, IEnumerable<string>? removedOptions = null, IEnumerable<AdditionalText>? extraAdditionalFiles = null)
         {
             var options = new DictBasedConfigOptions(
                 KeyValuePair.Create(GlobalOptions.ProjectPath, Environment.CurrentDirectory),
@@ -140,24 +150,25 @@ namespace Unity.Netcode.GeneratorTests
                     options.AddOrSet(kv.Key, kv.Value);
             }
 
-            var additionalTexts = new AdditionalText[]
+            if (removedOptions != null)
             {
+                foreach (var key in removedOptions)
+                    options.Remove(key);
+            }
 
-            };
-
-            var files = System.IO.Directory.GetFiles(Path.Combine(Environment.CurrentDirectory,
+            var files = Directory.GetFiles(Path.Combine(Environment.CurrentDirectory,
                 "../Templates"), "*.additionalfile", SearchOption.AllDirectories);
             var additionalFiles = new List<AdditionalText>();
             foreach (var f in files)
                 additionalFiles.Add(new InMemoryAdditionalFile(f, File.ReadAllText(f)));
 
-            GeneratorDriver driver = CSharpGeneratorDriver.Create(
-                new ISourceGenerator[] { new NetCodeSourceGenerator() },
-                additionalTexts: additionalTexts,
-                optionsProvider: new TestConfigOptionProvider(options));
-            driver = driver.AddAdditionalTexts(additionalFiles.ToImmutableArray());
+            if (extraAdditionalFiles != null)
+                additionalFiles.AddRange(extraAdditionalFiles);
 
-        return driver;
+            GeneratorDriver driver = CSharpGeneratorDriver.Create([new NetCodeSourceGenerator()], optionsProvider: new TestConfigOptionProvider(options));
+            driver = driver.AddAdditionalTexts([..additionalFiles]);
+
+            return driver;
         }
 
         public static GeneratorRunResult RunGenerators(params SyntaxTree[] syntaxTree)
@@ -176,14 +187,24 @@ namespace Unity.Netcode.GeneratorTests
 
         public static GeneratorRunResult RunGeneratorsWithOptions(Dictionary<string, string>? customOptions, params SyntaxTree[] syntaxTree)
         {
+            return RunGeneratorsWithAllOptions(customOptions, syntaxTree:syntaxTree);
+        }
+
+        public static GeneratorRunResult RunGeneratorsWithAllOptions(Dictionary<string, string>? customOptions = null, IEnumerable<string>? removedOptions = null, IEnumerable<AdditionalText>? extraAdditionalFiles = null, params SyntaxTree[] syntaxTree)
+        {
             var compilation = CreateCompilation(syntaxTree);
-            var driver = CreateGeneratorDriver(customOptions);
+            var driver = CreateGeneratorDriver(customOptions, removedOptions, extraAdditionalFiles);
             return driver.RunGenerators(compilation).GetRunResult().Results[0];
         }
 
         public static NetCodeSyntaxReceiver CreateSyntaxReceiver()
         {
             return new NetCodeSyntaxReceiver();
+        }
+
+        public static string CreateTempProjectDirectory()
+        {
+            return Directory.CreateDirectory(Path.Combine(Path.GetTempPath(), $"netcode-projectpath-{Guid.NewGuid():N}")).FullName;
         }
 
         //Because we cannot have any Unity.XXX references here, let's embed our dependencies using some custom made code
@@ -193,6 +214,20 @@ namespace Unity.Netcode.GeneratorTests
             string hackyUnityRefs = @"
 namespace Unity
 {
+    namespace Netcode
+    {
+        // Minimal stand-ins for the GameObject bridge types, so GhostBehaviour candidates resolve in tests.
+        public class GhostBehaviour
+        {
+        }
+        public struct GhostField<T>
+        {
+            public GhostField(T initialValue = default, FieldConfig fieldConfig = default) {}
+        }
+        public struct GhostComponentRef<T>
+        {
+        }
+    }
     namespace Entities
     {
         public interface IComponentData
@@ -318,9 +353,9 @@ namespace Unity
                 CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(Environment.CurrentDirectory,
                     "../../Rpc/IRpcCommand.cs")), parseOptions),
                 CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(Environment.CurrentDirectory,
-                    "../../GameObjectLayer/Remotes/IRemote.cs")), parseOptions),
+                    "../../GameObjectLayer/RPCs/ICustomMessage.cs")), parseOptions),
                  CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(Environment.CurrentDirectory,
-                    "../../Authoring/RemotesAttribute.cs")),parseOptions),
+                    "../../Authoring/RPCAttribute.cs")),parseOptions),
                 CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(Environment.CurrentDirectory,
                     "../../Authoring/UserDefinedTemplates.cs")), parseOptions),
                 CSharpSyntaxTree.ParseText(File.ReadAllText(Path.Combine(Environment.CurrentDirectory,

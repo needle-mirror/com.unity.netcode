@@ -7,6 +7,7 @@ using Unity.Netcode.EntitiesInternalAccess;
 using Unity.Netcode.NetcodeTime;
 using UnityEngine;
 using UnityEngine.Scripting.APIUpdating;
+using Object = UnityEngine.Object;
 
 namespace Unity.Netcode
 {
@@ -53,11 +54,11 @@ namespace Unity.Netcode
         /// <summary>A pending despawn produced by <see cref="GhostReceiveSystem"/> and consumed by <see cref="DespawnJob"/>.</summary>
         internal struct DelayedDespawnGhost
         {
-            /// <summary>Identity of the ghost on the server, used to resolve the client entity through <see cref="SpawnedGhostEntityMap"/>.</summary>
+            /// <summary>Server identity of the ghost. Only releases the <see cref="SpawnedGhostEntityMap"/> entry, since every incarnation of a prespawn shares this key.</summary>
             public SpawnedGhost ghost;
             /// <summary>Server tick on which the despawn was issued; the despawn is held until the client's tick reaches it.</summary>
             public NetworkTick tick;
-            /// <summary>Client entity captured at receive time. Used as a fallback when the spawn-map lookup misses (despawn arrived before placeholder promotion).</summary>
+            /// <summary>Client entity that owned the ghost id when the despawn was received; a placeholder is followed to its promoted entity through <see cref="SpawnedGhostEntityMap.ClientPlaceholderToPromotedMap"/>.</summary>
             public Entity entity;
         }
 
@@ -106,6 +107,7 @@ namespace Unity.Netcode
                 state.CompleteDependency();
                 m_PredictedDespawnQueue.Clear();
                 m_InterpolatedDespawnQueue.Clear();
+                SystemAPI.GetSingletonRW<SpawnedGhostEntityMap>().ValueRO.ClientPlaceholderToPromotedMap.Clear();
                 return;
             }
 
@@ -114,18 +116,22 @@ namespace Unity.Netcode
 
             // TODO-release handle hybrid scenario where entity is destroyed first server side. GO needs to react to this and self destruct (or have a system to handle it for us)
             var networkTime = SystemAPI.GetSingleton<NetworkTime>();
+            var interpolatedDespawnTick = networkTime.InterpolationTick;
+            if (networkTime.InterpolationTickFraction < 1 && interpolatedDespawnTick.IsValid)
+                interpolatedDespawnTick.Decrement();
             m_DelayedDespawnLookup.Update(ref state);
             var allGameObjectDespawns = m_DelayedDespawnLookup[m_DelayedGODespawnEntity];
             allGameObjectDespawns.Clear();
-            var spawnedGhostMap = SystemAPI.GetSingletonRW<SpawnedGhostEntityMap>().ValueRO.SpawnedGhostMapRW;
+            var ghostEntityMap = SystemAPI.GetSingletonRW<SpawnedGhostEntityMap>().ValueRO;
             m_GameObjectLookup.Update(ref state);
             m_GhostInstanceLookup.Update(ref state);
             state.Dependency = new DespawnJob
             {
-                spawnedGhostMap = spawnedGhostMap,
+                spawnedGhostMap = ghostEntityMap.SpawnedGhostMapRW,
+                placeholderToPromotedMap = ghostEntityMap.ClientPlaceholderToPromotedMap,
                 interpolatedDespawnQueue = m_InterpolatedDespawnQueue,
                 predictedDespawnQueue = m_PredictedDespawnQueue,
-                interpolatedTick = networkTime.InterpolationTick,
+                interpolatedTick = interpolatedDespawnTick,
                 predictedTick = networkTime.ServerTick,
                 commandBuffer = SystemAPI.GetSingleton<BeginSimulationEntityCommandBufferSystem.Singleton>().CreateCommandBuffer(state.WorldUnmanaged),
                 isGOLookup = m_GameObjectLookup,
@@ -141,6 +147,7 @@ namespace Unity.Netcode
         {
             public NativeQueue<DelayedDespawnGhost> interpolatedDespawnQueue;
             public NativeParallelHashMap<SpawnedGhost, Entity> spawnedGhostMap;
+            public NativeHashMap<Entity, Entity> placeholderToPromotedMap;
             public NativeQueue<DelayedDespawnGhost> predictedDespawnQueue;
             public NetworkTick interpolatedTick, predictedTick;
             public EntityCommandBuffer commandBuffer;
@@ -149,24 +156,27 @@ namespace Unity.Netcode
             [NativeDisableParallelForRestriction] public BufferLookup<GameObjectDespawnTracking> despawnTrackingLookup;
             public Entity despawnSingleton;
 
-            /// <summary>Destroys a single despawned ghost. When the spawn-map lookup misses, destroys the captured placeholder entity instead (despawn arrived before placeholder promotion).</summary>
+            /// <summary>Destroys the captured entity, or the entity a captured placeholder was promoted to. A capture gone for any other reason is dropped, since the <see cref="SpawnedGhost"/> key may already belong to a newer incarnation.</summary>
             void ProcessDespawn(ref DelayedDespawnGhost spawnedGhost, DynamicBuffer<GameObjectDespawnTracking> despawnTracking)
             {
-                if (!spawnedGhostMap.TryGetValue(spawnedGhost.ghost, out var ent))
+                if (!ghostInstanceLookup.HasComponent(spawnedGhost.entity))
                 {
-                    if (spawnedGhost.entity != Entity.Null && ghostInstanceLookup.HasComponent(spawnedGhost.entity))
-                        commandBuffer.DestroyEntity(spawnedGhost.entity);
-                    return;
+                    if (!placeholderToPromotedMap.TryGetValue(spawnedGhost.entity, out var promoted))
+                        return;
+                    placeholderToPromotedMap.Remove(spawnedGhost.entity);
+                    if (!ghostInstanceLookup.HasComponent(promoted))
+                        return;
+                    spawnedGhost.entity = promoted;
                 }
-                spawnedGhost.entity = ent;
-                if (isGOLookup.HasComponent(ent))
+                if (isGOLookup.HasComponent(spawnedGhost.entity))
                 {
                     despawnTracking.Add(new() { oneDespawn = spawnedGhost });
                 }
                 else
                 {
-                    commandBuffer.DestroyEntity(ent);
-                    spawnedGhostMap.Remove(spawnedGhost.ghost);
+                    commandBuffer.DestroyEntity(spawnedGhost.entity);
+                    if (spawnedGhostMap.TryGetValue(spawnedGhost.ghost, out var mapped) && mapped == spawnedGhost.entity)
+                        spawnedGhostMap.Remove(spawnedGhost.ghost);
                 }
             }
 
@@ -231,11 +241,35 @@ namespace Unity.Netcode
             for (int i = 0; i < goDespawnTracking.Length; i++)
             {
                 var spawnedGhost = goDespawnTracking[i];
-                spawnedGhostMap.Remove(spawnedGhost.oneDespawn.ghost);
+                if (spawnedGhostMap.TryGetValue(spawnedGhost.oneDespawn.ghost, out var mapped) && mapped == spawnedGhost.oneDespawn.entity)
+                    spawnedGhostMap.Remove(spawnedGhost.oneDespawn.ghost);
 
                 var goIdToDespawn = EntityManager.GetComponentData<GhostGameObjectLink>(spawnedGhost.oneDespawn.entity).AssociatedGameObject;
 
-                GameObject.DestroyImmediate(Resources.EntityIdToObject(goIdToDespawn));
+                var obj = Resources.EntityIdToObject(goIdToDespawn);
+                if (obj != null && obj is GameObject gameObject)
+                {
+                    var ghostObject = gameObject.GetComponent<GhostObject>();
+
+                    if (ghostObject.DelaySpawning)
+                    {
+                        // Explicitly despawn when the object is spawned and configured with DelaySpawning
+                        if (ghostObject.IsSpawned)
+                        {
+                            ghostObject.DespawnInternal();
+                        }
+                        // GhostFields don't need to be available in OnDestroy with DelaySpawning
+                        // We can use the regular object destroy path.
+                        Object.Destroy(gameObject);
+                    }
+                    else
+                    {
+                        // Without DelaySpawning, GhostFields need to be available in the OnDestroy method
+                        // Use DestroyImmediate as user code might call entity related APIs,
+                        // Those APIs won't accessible anymore after world destruction.
+                        Object.DestroyImmediate(gameObject);
+                    }
+                }
 
                 // This should be the last release, as all the other OnDestroy should have been called by the DestroyImmediate above.
                 // This in turn removes the GhostGameObjectLink cleanup component
@@ -278,16 +312,39 @@ namespace Unity.Netcode
             var ghosts = m_GOGhostsQuery.ToComponentDataArray<GhostGameObjectLink>(Allocator.Temp);
             foreach (var ghostGameObjectLink in ghosts)
             {
-                var gameObject = ghostGameObjectLink.AssociatedGameObject;
-                GameObject.DestroyImmediate(Resources.EntityIdToObject(gameObject)); // immediate since user side OnDestroy could call entity related APIs, which wouldn't be accessible anymore after world destruction.
-                GhostEntityMapping.ForceReleaseOnWorldDestroy(gameObject);
+                var entityId = ghostGameObjectLink.AssociatedGameObject;
+                var obj = Resources.EntityIdToObject(entityId);
+                if (obj != null && obj is GameObject gameObject)
+                {
+                    var ghostObject = gameObject.GetComponent<GhostObject>();
+
+                    if (ghostObject.DelaySpawning)
+                    {
+                        // Explicitly despawn when the object is spawned and configured with DelaySpawning
+                        if (ghostObject.IsSpawned)
+                        {
+                            ghostObject.DespawnInternal();
+                        }
+                        // GhostFields don't need to be available in OnDestroy with DelaySpawning
+                        // We can use the regular object destroy path.
+                        Object.Destroy(gameObject);
+                    }
+                    else
+                    {
+                        // Without DelaySpawning, GhostFields need to be available in the OnDestroy method
+                        // Use DestroyImmediate as user code might call entity related APIs,
+                        // Those APIs won't accessible anymore after world destruction.
+                        Object.DestroyImmediate(gameObject);
+                    }
+                }
+                GhostEntityMapping.ForceReleaseOnWorldDestroy(entityId);
             }
 
             var ghostPrefabs = m_GOGhostsQueryWithPrefabs.ToComponentDataArray<GhostGameObjectLink>(Allocator.Temp);
             foreach (var ghostPrefabLink in ghostPrefabs)
             {
-                var gameObject = ghostPrefabLink.AssociatedGameObject;
-                GhostEntityMapping.ForceReleaseOnWorldDestroy(gameObject);
+                var entityId = ghostPrefabLink.AssociatedGameObject;
+                GhostEntityMapping.ForceReleaseOnWorldDestroy(entityId);
             }
         }
     }

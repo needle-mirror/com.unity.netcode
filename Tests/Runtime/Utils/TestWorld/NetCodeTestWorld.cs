@@ -399,6 +399,9 @@ namespace Unity.Netcode.Tests
         // GetAllSystemTypeIndices and avoid the reflection used by GetAllSystems. Managed arrays so the static cache
         // does not leak native memory across domain reloads.
         internal static SystemTypeIndex[] s_AllClientSystems;
+        // One array per includePresentationSystemsOnClient value. Sharing one would hand every later Bootstrap
+        // whichever set the first one of the session cached.
+        internal static SystemTypeIndex[] s_AllClientAndPresentationSystems;
         internal static SystemTypeIndex[] s_AllThinClientSystems;
         internal static SystemTypeIndex[] s_AllServerSystems;
         internal static SystemTypeIndex[] s_AllHostSystems;
@@ -487,10 +490,10 @@ namespace Unity.Netcode.Tests
 #endif
             m_ControlSystems.Add(TypeManager.GetSystemTypeIndex<DriverMigrationSystem>());
 
-            WorldSystemFilterFlags clientFlags = WorldSystemFilterFlags.ClientSimulation;
             if (includePresentationSystemsOnClient)
-                clientFlags |= WorldSystemFilterFlags.Presentation;
-            s_AllClientSystems ??= GetAllSystemTypeIndicesArray(clientFlags);
+                s_AllClientAndPresentationSystems ??= GetAllSystemTypeIndicesArray(WorldSystemFilterFlags.ClientSimulation | WorldSystemFilterFlags.Presentation);
+            else
+                s_AllClientSystems ??= GetAllSystemTypeIndicesArray(WorldSystemFilterFlags.ClientSimulation);
             s_AllThinClientSystems ??= GetAllSystemTypeIndicesArray(WorldSystemFilterFlags.ThinClientSimulation);
             s_AllServerSystems ??= GetAllSystemTypeIndicesArray(WorldSystemFilterFlags.ServerSimulation);
             s_AllHostSystems ??= GetAllSystemTypeIndicesArray(WorldSystemFilterFlags.ServerSimulation | WorldSystemFilterFlags.ClientSimulation | WorldSystemFilterFlags.Presentation);
@@ -510,7 +513,7 @@ namespace Unity.Netcode.Tests
                 }
             }
 
-            AddIfShouldIncludeSystemFilter(s_AllClientSystems, m_ClientSystems);
+            AddIfShouldIncludeSystemFilter(includePresentationSystemsOnClient ? s_AllClientAndPresentationSystems : s_AllClientSystems, m_ClientSystems);
             AddIfShouldIncludeSystemFilter(s_AllThinClientSystems, m_ThinClientSystems);
             AddIfShouldIncludeSystemFilter(s_AllServerSystems, m_ServerSystems);
             AddIfShouldIncludeSystemFilter(s_AllHostSystems, m_HostSystems);
@@ -1616,6 +1619,17 @@ namespace Unity.Netcode.Tests
                 GetSingletonRW<RpcCollection>(clientWorld).ValueRW.DynamicAssemblyList = useDynamicAssemblyList;
         }
 
+        public void TickUntil(Func<bool> condition, string waitingFor, int maxTicks = 32)
+        {
+            for (int i = 0; i < maxTicks; ++i)
+            {
+                if (condition())
+                    return;
+                Tick();
+            }
+            Assert.Fail($"Timed out after {maxTicks} ticks waiting for {waitingFor}");
+        }
+
         public void TickUntilClientsHaveAllGhosts(int maxTicks = 64)
         {
             World clientWorld = default;
@@ -1874,7 +1888,8 @@ namespace Unity.Netcode.Tests
             // This needs to live here to not clash with other world destruction above and sanity check below
             foreach (var scene in m_AdditionalScenesToCleanup)
             {
-                await SceneManager.UnloadSceneAsync(scene);
+                if (scene.IsValid() && scene.isLoaded)
+                    await SceneManager.UnloadSceneAsync(scene);
             }
 
 

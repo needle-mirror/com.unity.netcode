@@ -6,7 +6,7 @@ using Unity.Netcode.LowLevel.Unsafe;
 using Unity.Burst;
 using Unity.Jobs;
 using System.Runtime.InteropServices;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst.Intrinsics;
 using Unity.Netcode.EntitiesInternalAccess;
 using Unity.Netcode.NetcodeTime;

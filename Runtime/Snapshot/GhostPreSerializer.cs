@@ -4,7 +4,7 @@ using Unity.Collections;
 using Unity.Collections.LowLevel.Unsafe;
 using System;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst.Intrinsics;
 using Unity.Netcode.LowLevel.Unsafe;
 using Unity.Jobs;

@@ -15,6 +15,9 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
         MinMaxSlider m_RangeSlider;
         ToggleButtonGroup m_TickSelector;
         VisualElement m_FrameSliderBackground;
+        VisualElement m_FrameSliderDragger;
+        VisualElement m_FrameRulerContainer;
+        VisualElement m_SnapshotBandContainer;
         VisualElement m_RangeSliderBackground;
         VisualElement m_TickSelectorContainer;
         VisualElement m_FrameSelectorContainer;
@@ -26,6 +29,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
         IVisualElementScheduledItem m_SpinnerSchedule;
         int m_SpinnerFrame;
         const int k_SpinnerFrameCount = 12;
+        // Every Nth ruler line is drawn taller, like a ruler.
+        const int k_RulerTallLineInterval = 5;
         const long k_SpinnerFrameIntervalMs = 80;
         FrameID m_SelectedFrameID;
         TickID m_SelectedTickID;
@@ -44,6 +49,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
         public const string k_TickSelector = "tick-selector";
         public const string k_TickSelectorContainer = "tick-selector-container";
         public const string k_FrameSelectorContainer = "frame-selector-container";
+        internal const string k_RulerFrameTagText = "Frame";
+        internal const string k_SnapshotTagText = "Snapshot";
 
         bool HasSelectedFrame => !m_SelectedFrameID.Equals(default);
         CancellationTokenSource m_Cts = new CancellationTokenSource();
@@ -110,6 +117,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
             m_TickSelector.UnregisterValueChangedCallback(OnTickChanged);
             m_SelectedFrameID = new FrameID() { value = evt.newValue };
             m_SelectedTickID = default;
+            UpdateSelectedSnapshotMarker();
             UpdateTickSelectorForSelectedFrame();
             await Task.Yield();
             if (taskId != m_CurrentFrameChangeTaskId || m_Cts is { Token: { IsCancellationRequested: true } }) return;
@@ -161,17 +169,33 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
         }
 
 
+        // Rebuilds both the diff markers inside the tracker and the ruler lines above it
         void SetDiffMarkerForFrameSlider()
         {
             if (m_FrameSliderBackground == null)
             {
-                var tracker = m_FrameSlider.Q<VisualElement>("unity-tracker");
+                var dragContainer = m_FrameSlider.Q<VisualElement>("unity-drag-container");
                 m_FrameSliderBackground = new VisualElement();
                 m_FrameSliderBackground.AddToClassList(TimelineUssClasses.FrameSelectorBackground);
-                tracker.Insert(0, m_FrameSliderBackground);
+                dragContainer.Insert(1, m_FrameSliderBackground);
+
+                m_FrameRulerContainer = new VisualElement { pickingMode = PickingMode.Ignore };
+                m_FrameRulerContainer.AddToClassList(TimelineUssClasses.FrameSelectorRuler);
+                dragContainer.Insert(2, m_FrameRulerContainer);
+
+                m_SnapshotBandContainer = new VisualElement { pickingMode = PickingMode.Ignore };
+                m_SnapshotBandContainer.AddToClassList(TimelineUssClasses.FrameSelectorSnapshotBand);
+                dragContainer.Insert(3, m_SnapshotBandContainer);
+
+                m_FrameSliderDragger = m_FrameSlider.Q<VisualElement>("unity-dragger");
+                var draggerPin = new VisualElement { pickingMode = PickingMode.Ignore };
+                draggerPin.AddToClassList(TimelineUssClasses.FrameSelectorDraggerPin);
+                m_FrameSliderDragger.Add(draggerPin);
             }
 
             m_FrameSliderBackground.Clear();
+            m_FrameRulerContainer.Clear();
+            m_SnapshotBandContainer.Clear();
 
             var startIndex = m_Data.ClientWorldData.FrameIDs.IndexOf(new FrameID() { value = m_FrameSlider.lowValue });
             var endIndex = m_Data.ClientWorldData.FrameIDs.IndexOf(new FrameID() { value = m_FrameSlider.highValue });
@@ -181,26 +205,71 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
                 startIndex = 0;
             }
 
-            float range = m_FrameSlider.highValue - m_FrameSlider.lowValue == 0
-                ? 1
-                : m_FrameSlider.highValue - m_FrameSlider.lowValue;
-
+            // One cell per visible frame (range + 1 frames), so the last frame's cell has space to be rendered
+            float cellCount = m_FrameSlider.highValue - m_FrameSlider.lowValue + 1;
+            var cellPercent = 100f / cellCount;
+            m_FrameSliderDragger.style.width = Length.Percent(cellPercent);
 
             while (startIndex <= endIndex)
             {
                 var frameId = m_Data.ClientWorldData.FrameIDs[startIndex];
                 var frameData = m_Data.ClientWorldData.PerFrameData[frameId];
+                float percent = ((frameId.value - m_FrameSlider.lowValue) / cellCount) * 100f;
+
+                var rulerLine = new VisualElement { style = { left = Length.Percent(percent) }, pickingMode = PickingMode.Ignore };
+                rulerLine.AddToClassList(TimelineUssClasses.FrameSelectorRulerLine);
+                if (frameId.value % k_RulerTallLineInterval == 0)
+                    rulerLine.AddToClassList(TimelineUssClasses.FrameSelectorRulerLineTall);
+                m_FrameRulerContainer.Add(rulerLine);
+
+                if (frameData.ReceivedSnapshot)
+                {
+                    var snapshotMarker = new VisualElement
+                    {
+                        style = { left = Length.Percent(percent) },
+                        pickingMode = PickingMode.Ignore,
+                        userData = frameId,
+                    };
+                    snapshotMarker.AddToClassList(TimelineUssClasses.FrameSelectorSnapshotMarker);
+                    snapshotMarker.EnableInClassList(TimelineUssClasses.FrameSelectorSnapshotMarkerSelected, frameId.Equals(m_SelectedFrameID));
+                    m_SnapshotBandContainer.Add(snapshotMarker);
+                }
 
                 if (PassesDiffFilters(frameData.DiffInfo))
                 {
-                    float percent = ((frameId.value - m_FrameSlider.lowValue) / range) * 100f;
                     // Create the marker
-                    VisualElement marker = new VisualElement { style = { left = Length.Percent(percent) }, userData = frameId.value };
+                    var marker = new VisualElement
+                    {
+                        style = { left = Length.Percent(percent), width = Length.Percent(cellPercent) },
+                        userData = frameId.value,
+                    };
                     marker.AddToClassList(TimelineUssClasses.FrameSelectorFrameMarker);
 
                     m_FrameSliderBackground.Add(marker);
                 }
                 startIndex++;
+            }
+
+            // Frame/snapshot labels added last so they render above the tick lines when frames are dense.
+            var rulerTag = new Label(k_RulerFrameTagText) { pickingMode = PickingMode.Ignore };
+            rulerTag.AddToClassList(TimelineUssClasses.FrameSelectorBandTag);
+            rulerTag.AddToClassList(TimelineUssClasses.FrameSelectorRulerTag);
+            m_FrameRulerContainer.Add(rulerTag);
+
+            var snapshotTag = new Label(k_SnapshotTagText) { pickingMode = PickingMode.Ignore };
+            snapshotTag.AddToClassList(TimelineUssClasses.FrameSelectorBandTag);
+            snapshotTag.AddToClassList(TimelineUssClasses.FrameSelectorSnapshotTag);
+            m_SnapshotBandContainer.Add(snapshotTag);
+        }
+
+        void UpdateSelectedSnapshotMarker()
+        {
+            if (m_SnapshotBandContainer == null)
+                return;
+            foreach (var child in m_SnapshotBandContainer.Children())
+            {
+                if (child.userData is FrameID frameId)
+                    child.EnableInClassList(TimelineUssClasses.FrameSelectorSnapshotMarkerSelected, frameId.Equals(m_SelectedFrameID));
             }
         }
 
@@ -235,7 +304,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
             m_FrameSlider.SetValueWithoutNotify(m_SelectedFrameID.value);
             await Task.Yield();
             m_TickSelector.RegisterValueChangedCallback(OnTickChanged);
-            // return Task.CompletedTask;
         }
 
         /// <summary>
@@ -256,20 +324,19 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
             for (var index = 0; index < frameData.TickIDs.Length; index++)
             {
                 var tickId = frameData.TickIDs[index];
-                var button = CreateTickButton(tickId, frameData.PerTickData[tickId], index);
+                var button = CreateTickButton(tickId, frameData.PerTickData[tickId]);
                 m_TickSelector.Add(button);
             }
 
 
-            // No tick is auto-selected on frame selection: the tick inspector shows a
-            // "Select a tick to view detail" empty state until the user explicitly picks one.
+            // No tick is selected automatically on frame selection
             m_TickSelector.SetValueWithoutNotify(new ToggleButtonGroupState(0, frameData.PerTickData.Count));
             m_SelectedTickID = default;
 
             TracingWindowUtility.SetHidden(m_TickSelectorContainer, false);
         }
 
-        Button CreateTickButton(TickID tickId, TickData tickData, int index)
+        Button CreateTickButton(TickID tickId, TickData tickData)
         {
             var text = $"Tick {tickId.value.TickIndexForValidTick}";
 
@@ -286,30 +353,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
 
             var button = new Button { text = text, userData = tickData };
             button.AddToClassList(TimelineUssClasses.TickSelectorButtonGroupButton);
-            ApplyTickButtonDiffClass(button, tickData, index);
+            ApplyTickButtonDiffClass(button, tickData);
             return button;
         }
 
         // Kept separate from CreateTickButton so a filter change can restyle the existing buttons in place.
-        void ApplyTickButtonDiffClass(Button button, TickData tickData, int index)
+        void ApplyTickButtonDiffClass(Button button, TickData tickData)
         {
-            button.RemoveFromClassList(TimelineUssClasses.TickSelectorButtonGroupButtonDiff);
-            button.RemoveFromClassList(TimelineUssClasses.TickSelectorButtonGroupButtonDiffPartialStart);
-            button.RemoveFromClassList(TimelineUssClasses.TickSelectorButtonGroupButtonDiffPartialEnd);
-
-            if (!PassesDiffFilters(tickData.DiffInfo)) return;
-
-            var selectedFrameData = GetSelectedFrameData();
-            string diffClass = tickData.NetworkTime.IsPartialTick switch
-            {
-                false => TimelineUssClasses.TickSelectorButtonGroupButtonDiff,
-                true when index == 0 => TimelineUssClasses.TickSelectorButtonGroupButtonDiffPartialStart,
-                true => PassesDiffFilters(selectedFrameData.PerTickData[selectedFrameData.TickIDs[index - 1]].DiffInfo)
-                    ? TimelineUssClasses.TickSelectorButtonGroupButtonDiffPartialEnd
-                    : TimelineUssClasses.TickSelectorButtonGroupButtonDiffPartialStart
-            };
-
-            button.AddToClassList(diffClass);
+            button.EnableInClassList(TimelineUssClasses.TickSelectorButtonGroupButtonDiff, PassesDiffFilters(tickData.DiffInfo));
         }
 
         // Restyles the existing tick buttons after a filter change.
@@ -327,7 +378,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
                 if (!buttons.MoveNext())
                     break;
                 if (buttons.Current is Button button && frameData.PerTickData.TryGetValue(frameData.TickIDs[index], out var tickData))
-                    ApplyTickButtonDiffClass(button, tickData, index);
+                    ApplyTickButtonDiffClass(button, tickData);
             }
         }
 
@@ -416,16 +467,21 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
             var rangeStartIndex = m_Data.ClientWorldData.FrameIDs.IndexOf(new FrameID() { value = m_FrameSlider.lowValue });
             var rangeEndIndex = m_Data.ClientWorldData.FrameIDs.IndexOf(new FrameID() { value = m_FrameSlider.highValue });
             var lowLimit = m_RangeSlider.lowLimit;
-            var range = m_RangeSlider.highLimit - lowLimit;
+            var cellCount = m_RangeSlider.highLimit - lowLimit + 1;
+            var cellPercent = 100f / cellCount;
 
             for (var i = 0; i < m_Data.ClientWorldData.FrameIDs.Length; i++)
             {
                 var frameId = m_Data.ClientWorldData.FrameIDs[i];
-                var percent = ((frameId.value - lowLimit) / range) * 100f;
+                var percent = ((frameId.value - lowLimit) / cellCount) * 100f;
 
                 if (PassesDiffFilters(m_Data.ClientWorldData.PerFrameData[frameId].DiffInfo))
                 {
-                    VisualElement marker = new VisualElement { style = { left = Length.Percent(percent) }, userData = frameId };
+                    var marker = new VisualElement
+                    {
+                        style = { left = Length.Percent(percent), width = Length.Percent(cellPercent) },
+                        userData = frameId,
+                    };
                     marker.AddToClassList(TimelineUssClasses.FrameSelectorFrameMarker);
                     if (i < rangeStartIndex  || i > rangeEndIndex)
                     {
@@ -499,14 +555,15 @@ namespace Unity.Netcode.Editor.Tracing.UI.Timeline
         {
             if (m_ReplayIndicator == null)
             {
-                var tracker = m_FrameSlider.Q<VisualElement>("unity-tracker");
+                var dragContainer = m_FrameSlider.Q<VisualElement>("unity-drag-container");
                 m_ReplayIndicator = new VisualElement();
                 m_ReplayIndicator.AddToClassList(TimelineUssClasses.ReplayIndicator);
-                tracker.Add(m_ReplayIndicator);
+                dragContainer.Insert(dragContainer.IndexOf(m_FrameSlider.Q<VisualElement>("unity-dragger")), m_ReplayIndicator);
             }
 
-            float range = m_FrameSlider.highValue - m_FrameSlider.lowValue;
-            float percent = range > 0 ? ((frameID.value - m_FrameSlider.lowValue) / range) * 100f : 0f;
+            // Same cell mapping as the markers so the indicator stays on its frame's ruler line.
+            float cellCount = m_FrameSlider.highValue - m_FrameSlider.lowValue + 1;
+            float percent = ((frameID.value - m_FrameSlider.lowValue) / cellCount) * 100f;
             m_ReplayIndicator.style.left = Length.Percent(percent);
             TracingWindowUtility.SetHidden(m_ReplayIndicator, false);
         }

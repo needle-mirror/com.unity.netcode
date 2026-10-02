@@ -67,7 +67,7 @@ NetDbg.prototype.updateNames = function(nameList) {
         var container = document.getElementById("connectionContainer");
         this.content[con] = {};
         this.content[con].container = document.createElement("div");
-        //console.log(`Found NetCode NetworkConnection index:${con} from nameList:${nameList}`);
+        //console.log(`Found Netcode NetworkConnection index:${con} from nameList:${nameList}`);
 
         const autoExpand = con <= 1; // Always expand the server & first client.
         if (!autoExpand)

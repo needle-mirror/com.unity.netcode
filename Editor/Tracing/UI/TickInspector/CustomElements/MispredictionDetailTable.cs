@@ -11,9 +11,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 {
     /// <summary>
     /// The per-component misprediction table (Predicted Tick | Server Authority; header / before / after).
-    /// Diverging values are found by comparing the stored client and server instances leaf by leaf against
-    /// the component's <see cref="ComponentFieldTree"/>, so the highlight granularity matches what is drawn
-    /// however deeply the value is nested.
     /// </summary>
     class MispredictionDetailTable : VisualElement
     {
@@ -53,6 +50,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
         readonly Dictionary<string, List<ExpandableView>> m_ExpandableViews = new();
 
+        readonly Dictionary<string, int> m_ValueChangeListRows = new();
+
         MispredictionDetail m_Detail;
 
         public MispredictionDetailTable()
@@ -89,17 +88,29 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             m_ExpandableViews.Clear();
             var root = ComponentFieldTree.GetRoot(m_Detail.ComponentType);
-            var clientTemporalDiff = TemporalDiff(root, m_Detail.ClientBefore, m_Detail.ClientAfter);
-            var serverTemporalDiff = TemporalDiff(root, m_Detail.ServerBefore, m_Detail.ServerAfter);
+            var clientValueChanges = ValueChanges(root, m_Detail.ClientBefore, m_Detail.ClientAfter);
+            var serverValueChanges = ValueChanges(root, m_Detail.ServerBefore, m_Detail.ServerAfter);
+            m_ValueChangeListRows.Clear();
+            MergeListRows(clientValueChanges);
+            MergeListRows(serverValueChanges);
 
             PopulateRow(m_BeforeClientFields, m_BeforeServerFields, m_Detail.ComponentType,
-                m_Detail.ClientBefore, m_Detail.ServerBefore, clientTemporalDiff, serverTemporalDiff);
+                m_Detail.ClientBefore, m_Detail.ServerBefore, clientValueChanges, serverValueChanges, isAfter: false);
 
             PopulateRow(m_AfterClientFields, m_AfterServerFields, m_Detail.ComponentType,
-                m_Detail.ClientAfter, m_Detail.ServerAfter, clientTemporalDiff, serverTemporalDiff);
+                m_Detail.ClientAfter, m_Detail.ServerAfter, clientValueChanges, serverValueChanges, isAfter: true);
         }
 
-        static FieldDiffResult TemporalDiff(FieldNode root, IComponentData before, IComponentData after)
+        void MergeListRows(FieldDiffResult valueChanges)
+        {
+            foreach (var kvp in valueChanges.ListRowCounts)
+            {
+                m_ValueChangeListRows.TryGetValue(kvp.Key, out var rows);
+                m_ValueChangeListRows[kvp.Key] = Math.Max(rows, kvp.Value);
+            }
+        }
+
+        static FieldDiffResult ValueChanges(FieldNode root, IComponentData before, IComponentData after)
         {
             if ((before == null) != (after == null))
                 return ComponentFieldTree.MarkAllLeavesChanged(root);
@@ -109,7 +120,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
         void PopulateRow(VisualElement clientContainer, VisualElement serverContainer, Type componentType,
             IComponentData clientValue, IComponentData serverValue,
-            FieldDiffResult clientTemporalDiff, FieldDiffResult serverTemporalDiff)
+            FieldDiffResult clientValueChanges, FieldDiffResult serverValueChanges, bool isAfter)
         {
             clientContainer.Clear();
             serverContainer.Clear();
@@ -118,20 +129,21 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             var clientPresent = clientValue != null;
             var serverPresent = serverValue != null;
 
-            // Zero-field tag component: presence on each side is the value, and differing presence is the diff.
             if (root == null || root.Children.Length == 0)
             {
                 var presenceDiffers = clientPresent != serverPresent;
-                AddPresence(clientContainer, clientPresent, isClient: true, diff: presenceDiffers);
-                AddPresence(serverContainer, serverPresent, isClient: false, diff: presenceDiffers);
+                var clientChanged = isAfter && (m_Detail.ClientBefore == null) != (m_Detail.ClientAfter == null);
+                var serverChanged = isAfter && (m_Detail.ServerBefore == null) != (m_Detail.ServerAfter == null);
+                AddPresence(clientContainer, clientPresent, isClient: true, diff: presenceDiffers, changed: clientChanged);
+                AddPresence(serverContainer, serverPresent, isClient: false, diff: presenceDiffers, changed: serverChanged);
                 return;
             }
 
             if (!clientPresent || !serverPresent)
             {
                 var empty = new FieldDiffResult();
-                AddSide(clientContainer, root, clientValue, componentType, empty, isClient: true, forceDiff: false, clientTemporalDiff);
-                AddSide(serverContainer, root, serverValue, componentType, empty, isClient: false, forceDiff: false, serverTemporalDiff);
+                AddSide(clientContainer, root, clientValue, componentType, empty, isClient: true, forceDiff: false, clientValueChanges, isAfter);
+                AddSide(serverContainer, root, serverValue, componentType, empty, isClient: false, forceDiff: false, serverValueChanges, isAfter);
                 return;
             }
 
@@ -147,26 +159,30 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             var forcedFields = needsFallbackHighlight ? ResolveMaskedFields(root, fieldMask) : null;
             var forceAll = needsFallbackHighlight && forcedFields == null;
 
-            RenderSide(clientContainer, root, clientValue, componentType, diff, isClient: true, forceDiff: forceAll, clientTemporalDiff, forcedFields);
-            RenderSide(serverContainer, root, serverValue, componentType, diff, isClient: false, forceDiff: forceAll, serverTemporalDiff, forcedFields);
+            RenderSide(clientContainer, root, clientValue, componentType, diff, isClient: true, forceDiff: forceAll, clientValueChanges, isAfter, forcedFields);
+            RenderSide(serverContainer, root, serverValue, componentType, diff, isClient: false, forceDiff: forceAll, serverValueChanges, isAfter, forcedFields);
         }
 
         void AddSide(VisualElement container, FieldNode root, IComponentData value, Type componentType,
-            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult temporalDiff)
+            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult valueChanges, bool isAfter)
         {
             if (value == null)
-                AddNoData(container);
+            {
+                var before = isClient ? m_Detail.ClientBefore : m_Detail.ServerBefore;
+                var after = isClient ? m_Detail.ClientAfter : m_Detail.ServerAfter;
+                AddNoData(container, changed: isAfter && (before == null) != (after == null));
+            }
             else
-                RenderSide(container, root, value, componentType, diff, isClient, forceDiff, temporalDiff);
+                RenderSide(container, root, value, componentType, diff, isClient, forceDiff, valueChanges, isAfter);
         }
 
         void RenderSide(VisualElement container, FieldNode root, object rootValue, Type componentType,
-            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult temporalDiff, bool[] forcedFields = null)
+            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult valueChanges, bool isAfter, bool[] forcedFields = null)
         {
             for (var i = 0; i < root.Children.Length; i++)
             {
                 var forced = forceDiff || (forcedFields != null && forcedFields[i]);
-                AddFieldBlock(container, root.Children[i], rootValue, componentType, diff, isClient, forced, temporalDiff, depth: 0, rowIndex: i);
+                AddFieldBlock(container, root.Children[i], rootValue, componentType, diff, isClient, forced, valueChanges, isAfter, depth: 0, rowIndex: i);
             }
         }
 
@@ -198,7 +214,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
         }
 
         void AddFieldBlock(VisualElement container, FieldNode node, object ownerValue, Type componentType,
-            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult temporalDiff, int depth, int rowIndex)
+            FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult valueChanges, bool isAfter, int depth, int rowIndex)
         {
             var line = new VisualElement();
             line.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldLine);
@@ -207,11 +223,11 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             if (node.Kind == FieldDisplayKind.Expandable)
             {
-                AddExpandableBlock(container, line, node, ownerValue, componentType, diff, isClient, forceDiff, temporalDiff, depth);
+                AddExpandableBlock(container, line, node, ownerValue, componentType, diff, isClient, forceDiff, valueChanges, isAfter, depth);
                 return;
             }
 
-            // Wrap content in an inline element so border-bottom ends at the last value rather than
+            // Wrap content in an inline element so the highlight ends at the last value rather than
             // stretching across the full width of the row.
             var contentWrap = new VisualElement();
             contentWrap.style.flexDirection = FlexDirection.Row;
@@ -220,41 +236,35 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             contentWrap.Add(FieldNameSpan(node.Name));
             contentWrap.Add(PunctuationSpan(" ("));
             var first = true;
-            AppendValueTokens(contentWrap, node, ownerValue, diff, isClient, forceDiff, ref first, labelled: false, temporalDiff);
+            AppendValueTokens(contentWrap, node, ownerValue, diff, isClient, forceDiff, ref first, labelled: false, valueChanges, isAfter);
             contentWrap.Add(PunctuationSpan(")"));
 
-
-            if (AllLeavesChanged(node, diff, forceDiff))
+            if (isAfter && AllLeavesChanged(node, valueChanges))
             {
-                var diffClass = isClient
-                    ? TickInspectorUssClasses.MispredictionTableFieldDiff
-                    : TickInspectorUssClasses.MispredictionTableFieldServerDiff;
-                contentWrap.AddToClassList(diffClass);
-                contentWrap.Query<Label>(className: diffClass).ForEach(l => l.RemoveFromClassList(diffClass));
+                var changeClass = TickInspectorUssClasses.MispredictionTableFieldValueChanges;
+                contentWrap.AddToClassList(changeClass);
+                contentWrap.Query<Label>(className: changeClass).ForEach(l => l.RemoveFromClassList(changeClass));
             }
 
             line.Add(contentWrap);
             container.Add(line);
         }
 
-        static bool AllLeavesChanged(FieldNode node, FieldDiffResult diff, bool forceDiff)
+        static bool AllLeavesChanged(FieldNode node, FieldDiffResult diff)
         {
-            if (forceDiff) return true;
             if (node.IsLeaf) return diff.ChangedPaths.Contains(node.Path);
             return diff.ChangedLeafCounts.TryGetValue(node.Path, out var count) && count >= node.LeafCount;
         }
 
-        static bool HasChangeUnder(FieldNode node, FieldDiffResult diff, bool forceDiff)
+        static bool HasChangeUnder(FieldNode node, FieldDiffResult diff)
         {
-            if (forceDiff)
-                return true;
             if (node.IsLeaf)
                 return diff.ChangedPaths.Contains(node.Path);
             return diff.ChangedLeafCounts.TryGetValue(node.Path, out var count) && count > 0;
         }
 
         void AddExpandableBlock(VisualElement container, VisualElement line, FieldNode node, object ownerValue,
-            Type componentType, FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult temporalDiff, int depth)
+            Type componentType, FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult valueChanges, bool isAfter, int depth)
         {
             var changed = diff.ChangedLeafCounts.TryGetValue(node.Path, out var count) ? count : 0;
             var autoExpanded = (changed > 0 || forceDiff) && !IsCollapsedByUser(componentType, node.Path);
@@ -262,15 +272,18 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             var ownValue = node.ReadValue(ownerValue);
             var entryCount = node.IsList ? ComponentFieldTree.ReadListLength(ownValue) : 0;
-            var rows = node.IsList
-                ? (diff.ListRowCounts.TryGetValue(node.Path, out var maxRows) ? maxRows : entryCount)
-                : node.Children.Length;
+            var divergenceRows = diff.ListRowCounts.TryGetValue(node.Path, out var maxRows) ? maxRows : entryCount;
+            var ownValueChangeRows = valueChanges.ListRowCounts.TryGetValue(node.Path, out var changeRows) ? changeRows : 0;
+            var valueChangeRows = m_ValueChangeListRows.TryGetValue(node.Path, out var alignedRows) ? alignedRows : 0;
+            var rows = node.IsList ? Math.Max(divergenceRows, valueChangeRows) : node.Children.Length;
 
             var arrow = new Toggle { value = expanded };
             arrow.AddToClassList("unity-foldout__toggle");
             arrow.AddToClassList(TickInspectorUssClasses.MispredictionTableSummaryArrow);
             var summary = ValueSpan(FormatSummary(node, changed, forceDiff, entryCount), forceDiff || changed > 0, isClient);
             summary.AddToClassList(TickInspectorUssClasses.MispredictionTableSummary);
+            if (isAfter && HasChangeUnder(node, valueChanges))
+                summary.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
             var nameSpan = FieldNameSpan(node.Name);
             line.Add(arrow);
             line.Add(nameSpan);
@@ -290,9 +303,11 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 for (var i = 0; i < rows && i < node.Children.Length; i++)
                 {
                     if (node.IsList && i >= entryCount)
-                        childHost.Add(AbsentEntryLine(node.Children[i], depth + 1));
+                        childHost.Add(AbsentEntryLine(node.Children[i], depth + 1,
+                            changed: isAfter && HasChangeUnder(node.Children[i], valueChanges),
+                            onOtherSide: i < divergenceRows, changedOnThisSide: i < ownValueChangeRows, isAfter));
                     else
-                        AddFieldBlock(childHost, node.Children[i], ownValue, componentType, diff, isClient, forceDiff, temporalDiff, depth + 1, i);
+                        AddFieldBlock(childHost, node.Children[i], ownValue, componentType, diff, isClient, forceDiff, valueChanges, isAfter, depth + 1, i);
                 }
             };
             if (expanded)
@@ -380,7 +395,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 : $"{total} {noun}";
         }
 
-        static VisualElement AbsentEntryLine(FieldNode entry, int depth)
+        static VisualElement AbsentEntryLine(FieldNode entry, int depth, bool changed, bool onOtherSide, bool changedOnThisSide, bool isAfter)
         {
             var line = new VisualElement();
             line.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldLine);
@@ -390,13 +405,20 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             absent.AddToClassList(TickInspectorUssClasses.MispredictionTableSpan);
             absent.AddToClassList(TickInspectorUssClasses.MispredictionTableField);
             absent.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldUnsupported);
-            absent.tooltip = "The other side has an entry at this index; this one does not.";
+            if (changed)
+                absent.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
+            if (onOtherSide)
+                absent.tooltip = "The other side has an entry at this index; this one does not.";
+            else if (changedOnThisSide)
+                absent.tooltip = isAfter ? "The system removed this entry." : "The system added this entry.";
+            else
+                absent.tooltip = "Lines up with an entry the other side has before or after the system.";
             line.Add(absent);
             return line;
         }
 
         static void AppendValueTokens(VisualElement line, FieldNode node, object ownerValue,
-            FieldDiffResult diff, bool isClient, bool forceDiff, ref bool first, bool labelled, FieldDiffResult temporalDiff)
+            FieldDiffResult diff, bool isClient, bool forceDiff, ref bool first, bool labelled, FieldDiffResult valueChanges, bool isAfter)
         {
             var value = node.ReadValue(ownerValue);
 
@@ -407,7 +429,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 first = false;
                 if (labelled)
                     line.Add(SubFieldNameSpan($"{node.Name}="));
-                line.Add(BuildLeafToken(node, value, diff, isClient, forceDiff, temporalDiff));
+                line.Add(BuildLeafToken(node, value, diff, isClient, forceDiff, valueChanges, isAfter));
                 return;
             }
 
@@ -420,16 +442,16 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 line.Add(PunctuationSpan("("));
                 var nested = true;
                 foreach (var child in node.Children)
-                    AppendValueTokens(line, child, value, diff, isClient, forceDiff, ref nested, !node.PositionalChildren, temporalDiff);
+                    AppendValueTokens(line, child, value, diff, isClient, forceDiff, ref nested, !node.PositionalChildren, valueChanges, isAfter);
                 line.Add(PunctuationSpan(")"));
                 return;
             }
 
             foreach (var child in node.Children)
-                AppendValueTokens(line, child, value, diff, isClient, forceDiff, ref first, !node.PositionalChildren, temporalDiff);
+                AppendValueTokens(line, child, value, diff, isClient, forceDiff, ref first, !node.PositionalChildren, valueChanges, isAfter);
         }
 
-        static Label BuildLeafToken(FieldNode node, object value, FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult temporalDiff)
+        static Label BuildLeafToken(FieldNode node, object value, FieldDiffResult diff, bool isClient, bool forceDiff, FieldDiffResult valueChanges, bool isAfter)
         {
             if (node.Kind == FieldDisplayKind.Unsupported)
             {
@@ -446,36 +468,32 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             var truncationLine = node.DepthTruncated
                 ? $"Nested more than {ComponentFieldTree.MaxDepth} levels deep, so it is not expanded."
                 : null;
-            var temporalLine = BuildTemporalLine(node, temporalDiff);
+            var valueChangeLine = BuildValueChangeLine(node, valueChanges);
 
             var isDiff = forceDiff || diff.ChangedPaths.Contains(node.Path);
             var token = ValueSpan(text, isDiff, isClient);
 
-            if (isDiff && !forceDiff && diff.LeafValues.TryGetValue(node.Path, out var pair))
-            {
-                if (temporalLine != null)
-                    token.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
-                token.tooltip = BuildDiffTooltip(pair, isClient, temporalLine);
-            }
-            else if (temporalLine != null)
-            {
+            if (isAfter && valueChangeLine != null)
                 token.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
-                token.tooltip = temporalLine;
-            }
+
+            if (isDiff && !forceDiff && diff.LeafValues.TryGetValue(node.Path, out var pair))
+                token.tooltip = BuildDiffTooltip(pair, isClient, valueChangeLine);
+            else if (valueChangeLine != null)
+                token.tooltip = valueChangeLine;
 
             if (truncationLine != null)
                 token.tooltip = string.IsNullOrEmpty(token.tooltip) ? truncationLine : $"{token.tooltip}\n{truncationLine}";
             return token;
         }
 
-        static string BuildTemporalLine(FieldNode node, FieldDiffResult temporalDiff)
+        static string BuildValueChangeLine(FieldNode node, FieldDiffResult valueChanges)
         {
-            if (!temporalDiff.ChangedPaths.Contains(node.Path))
+            if (!valueChanges.ChangedPaths.Contains(node.Path))
                 return null;
 
-            return temporalDiff.LeafValues.TryGetValue(node.Path, out var temporalPair)
-                ? FormatTemporalChange(temporalPair)
-                : "Value changed before to after";
+            return valueChanges.LeafValues.TryGetValue(node.Path, out var change)
+                ? FormatValueChange(change)
+                : "Value changed from before to after";
         }
 
         static string FormatLeafValue(object value) =>
@@ -520,39 +538,39 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             return mask;
         }
 
-        static string BuildDiffTooltip((object Client, object Server) pair, bool isClient, string temporalLine)
+        static string BuildDiffTooltip((object Client, object Server) pair, bool isClient, string valueChangeLine)
         {
             var line1 = TryFormatDelta(pair.Client, pair.Server, out var delta)
-                ? $"Diff value from server to client: {delta}"
+                ? $"Diff value from client to server: {delta}"
                 : isClient ? "Diverging predicted value" : "Diverging server authority value";
 
-            return temporalLine == null ? line1 : $"{line1}\n{temporalLine}";
+            return valueChangeLine == null ? line1 : $"{line1}\n{valueChangeLine}";
         }
 
-        static string FormatTemporalChange((object Client, object Server) temporalPair) =>
-            TryFormatDelta(temporalPair.Client, temporalPair.Server, out var temporalDelta)
-                ? $"Value changed before to after: {temporalDelta}"
-                : $"Value changed before to after: {FormatLeafValue(temporalPair.Client)} → {FormatLeafValue(temporalPair.Server)}";
+        static string FormatValueChange((object Before, object After) change) =>
+            TryFormatDelta(change.Before, change.After, out var delta)
+                ? $"Value changed from before to after: {delta}"
+                : $"Value changed from before to after: {FormatLeafValue(change.Before)} → {FormatLeafValue(change.After)}";
 
-        static bool TryFormatDelta(object clientVal, object serverVal, out string delta)
+        static bool TryFormatDelta(object fromValue, object toValue, out string delta)
         {
             delta = null;
-            if (clientVal == null || serverVal == null)
+            if (fromValue == null || toValue == null)
                 return false;
 
-            if (TryToDecimal(clientVal, out var clientDecimal) && TryToDecimal(serverVal, out var serverDecimal))
+            if (TryToDecimal(fromValue, out var fromDecimal) && TryToDecimal(toValue, out var toDecimal))
             {
-                var integralDelta = serverDecimal - clientDecimal;
+                var integralDelta = toDecimal - fromDecimal;
                 delta = Format(integralDelta >= 0, integralDelta.ToString(CultureInfo.InvariantCulture));
                 return true;
             }
 
-            var clientStr = Convert.ToString(clientVal, CultureInfo.InvariantCulture);
-            var serverStr = Convert.ToString(serverVal, CultureInfo.InvariantCulture);
-            if (!double.TryParse(clientStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var clientValue) ||
-                !double.TryParse(serverStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var serverValue))
+            var fromStr = Convert.ToString(fromValue, CultureInfo.InvariantCulture);
+            var toStr = Convert.ToString(toValue, CultureInfo.InvariantCulture);
+            if (!double.TryParse(fromStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var fromNumber) ||
+                !double.TryParse(toStr, NumberStyles.Any, CultureInfo.InvariantCulture, out var toNumber))
                 return false;
-            var value = serverValue - clientValue;
+            var value = toNumber - fromNumber;
             delta = Format(value >= 0, value.ToString(CultureInfo.InvariantCulture));
             return true;
         }
@@ -618,13 +636,20 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
             return label;
         }
 
-        static void AddPresence(VisualElement container, bool present, bool isClient, bool diff) =>
-            container.Add(ValueSpan(present ? "Present" : "Not present", diff, isClient));
+        static void AddPresence(VisualElement container, bool present, bool isClient, bool diff, bool changed)
+        {
+            var label = ValueSpan(present ? "Present" : "Not present", diff, isClient);
+            if (changed)
+                label.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
+            container.Add(label);
+        }
 
-        static void AddNoData(VisualElement container)
+        static void AddNoData(VisualElement container, bool changed)
         {
             var label = new Label("No data");
             label.AddToClassList(TickInspectorUssClasses.MispredictionTableNoData);
+            if (changed)
+                label.AddToClassList(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
             container.Add(label);
         }
     }

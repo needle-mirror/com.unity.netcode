@@ -15,7 +15,7 @@ namespace Unity.Netcode
     /// server compatibility.</para>
     /// <para>
     /// The protocol version is composed by different part:</para>
-    /// <para>- The NetCode package version.</para>
+    /// <para>- The Netcode package version.</para>
     /// <para>- A user defined <see cref="GameProtocolVersion"/> game version, that identify the version of your game</para>
     /// <para>- A unique hash of all the <see cref="IRpcCommand"/> and <see cref="ICommandData"/> that is used to verify both client and server
     /// recognize the same rpc and command and that can serialize/deserialize them in the same way</para>
@@ -60,7 +60,7 @@ namespace Unity.Netcode
         }
 
         /// <summary>
-        /// The NetCode package version
+        /// The Netcode package version
         /// </summary>
         public int NetCodeVersion;
         /// <summary>

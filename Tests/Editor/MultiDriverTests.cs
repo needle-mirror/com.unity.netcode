@@ -86,6 +86,40 @@ namespace Unity.Netcode.Tests
         }
 
         [Test]
+        public void DisconnectUsesTheDriverTheConnectionWasEstablishedOn()
+        {
+            using (var testWorld = new NetCodeTestWorld())
+            {
+                testWorld.Bootstrap(true);
+                testWorld.UseMultipleDrivers = 1;
+                testWorld.CreateWorlds(true, 2);
+                testWorld.Connect();
+
+                var client1NetworkId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[1]).Value;
+                using var serverConnectionQuery = testWorld.ServerWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<NetworkStreamConnection>(), ComponentType.ReadOnly<NetworkId>());
+                var serverConnectionEntities = serverConnectionQuery.ToEntityArray(Allocator.Temp);
+                var client1ConnectionOnServer = Entity.Null;
+                foreach (var connectionEntity in serverConnectionEntities)
+                {
+                    if (testWorld.ServerWorld.EntityManager.GetComponentData<NetworkId>(connectionEntity).Value == client1NetworkId)
+                        client1ConnectionOnServer = connectionEntity;
+                }
+                Assert.AreNotEqual(Entity.Null, client1ConnectionOnServer, "could not find client 1's connection on the server");
+
+                var connection = testWorld.ServerWorld.EntityManager.GetComponentData<NetworkStreamConnection>(client1ConnectionOnServer);
+                Assert.AreEqual(NetworkDriverStore.FirstDriverId + 1, connection.DriverId, "test setup expects client 1 to be connected through the server's second (socket) driver");
+
+                testWorld.GetSingletonRW<NetworkStreamDriver>(testWorld.ServerWorld).ValueRW.Disconnect(connection);
+
+                for (int i = 0; i < 16; ++i)
+                    testWorld.Tick();
+
+                Assert.AreEqual(Entity.Null, testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ClientWorlds[1]), "client 1 should have been disconnected");
+                Assert.AreNotEqual(Entity.Null, testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ClientWorlds[0]), "client 0 should still be connected");
+            }
+        }
+
+        [Test]
         public void RpcAreSentAndReceiveByAllClients()
         {
             var isHost = NetCodeTestWorld.OverrideUseSingleWorldHost;

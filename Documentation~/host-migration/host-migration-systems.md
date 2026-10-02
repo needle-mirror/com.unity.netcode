@@ -6,6 +6,9 @@ Netcode for Entities contains [APIs](host-migration-api.md) for gathering host m
 
 Use the information on this page in conjunction with [Lobby and Relay integrations](lobby-relay-integration.md) to set up host migration in your project.
 
+> [!NOTE]
+> The code on this page assumes that you disabled auto connect, which Netcode for Entities enables by default. Set `ClientServerBootstrap.AutoConnectPort` to `0` in a custom bootstrap before you create any worlds, otherwise auto connect competes with the explicit `Listen` and `Connect` calls shown here. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
+
 ## Start the host migration systems
 
 To enable host migration, create an `EnableHostMigration` singleton component in the server world. A default `HostMigrationConfig` is created, which has [configuration options](host-migration-api.md#host-migration-components) for host migration, including how frequently the [host migration data](host-migration-intro.md#host-migration-data) should be automatically gathered.
@@ -50,7 +53,9 @@ if (!HostMigration.MigrateDataToNewServerWorld(driverConstructor, ref arrayData)
 }
 ```
 
-How worlds are disposed and created can vary from project to project. In this case, the server world can be created from scratch because there is no server world already present on the client (where this will be executing). This automatically switches the client from a relay connection to a local connection to the local server world just created.
+How worlds are disposed and created can vary from project to project. In this case, the server world can be created from scratch because there's no server world already present on the client (where this will be executing). This automatically switches the client from a relay connection to a local connection to the local server world just created.
+
+The new host controls its own connection through the explicit `Listen` and `ConfigureClientAndConnect` calls in the following example. If auto connect is still active, the new server world listens on `AutoConnectPort` and the client world connects to `DefaultConnectAddress` before these calls run, which breaks the migration.
 
 ```
 public static bool MigrateDataToNewServerWorld(INetworkStreamDriverConstructor driverConstructor, ref NativeArray<byte> migrationData)
@@ -122,3 +127,4 @@ public static bool ConfigureClientAndConnect(World clientWorld, INetworkStreamDr
 
 * [Host migration API and components](host-migration-api.md)
 * [Lobby and Relay integrations](lobby-relay-integration.md)
+* [Disable auto connect](host-migration-requirements.md#disable-auto-connect)

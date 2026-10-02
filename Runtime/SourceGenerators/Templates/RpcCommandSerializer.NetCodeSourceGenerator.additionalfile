@@ -3,7 +3,7 @@
 // TO MAKE CHANGES TO THE SERIALIZATION OF A TYPE, REFER TO THE MANUAL.
 using Unity.Burst;
 using Unity.Burst.Intrinsics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Collections.LowLevel.Unsafe;
 #region __COMMAND_USING_STATEMENT__
 using __COMMAND_USING__;

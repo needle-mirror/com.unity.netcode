@@ -63,7 +63,7 @@ namespace Unity.Netcode.Generators
                 if (r.Properties.Kind == MetadataImageKind.Assembly &&
                     r.Display != null && r.Display.EndsWith("Unity.NetCode.dll", StringComparison.Ordinal))
                 {
-                    netCode = r.Display;
+                    netCode = GetImplementationPath(r.Display);
                     break;
                 }
             }
@@ -95,6 +95,17 @@ namespace Unity.Netcode.Generators
             AddTemplatesFromMetadataType(assembly.GetType("Unity.Netcode.Generators.UserDefinedTemplates"), templates);
             // Legacy scaffolding emitted by NetCodeNamespaceCompat for templates still declared in the renamed namespace.
             AddTemplatesFromMetadataType(assembly.GetType("Unity.NetCode.Generators.UserDefinedTemplates"), templates);
+        }
+
+        // Reference assemblies (obj/.../ref/ or refint/, the default for net5.0+) cannot be loaded for execution
+        internal static string GetImplementationPath(string path)
+        {
+            var dir = Path.GetDirectoryName(path);
+            var dirName = Path.GetFileName(dir);
+            if (dirName != "ref" && dirName != "refint")
+                return path;
+            var implementation = Path.Combine(Path.GetDirectoryName(dir), Path.GetFileName(path));
+            return File.Exists(implementation) ? implementation : path;
         }
 
         static void AddTemplatesFromMetadataType(Type type, IList<TypeRegistryEntry> templates)

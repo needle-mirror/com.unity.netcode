@@ -1,12 +1,7 @@
-using System;
-using System.Collections;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NUnit.Framework;
-using Unity.Collections;
-using Unity.Entities;
-using Unity.Networking.Transport;
 using UnityEngine;
 using UnityEngine.TestTools;
 
@@ -14,9 +9,17 @@ namespace Unity.Netcode.Tests
 {
     internal class GhostObjectSpawnTests
     {
-        [Test(Description = "Validates assumptions regarding spawn/despawn GameObject timings")]
-        public async Task TestSimpleSpawnTimings([Values] bool isPredicted)
+        public enum SpawnType
         {
+            Predicted,
+            Interpolated
+        }
+
+        [Test(Description = "Validates assumptions regarding spawn/despawn GameObject timings")]
+        public async Task TestSimpleSpawnTimings([Values] SpawnType spawnType)
+        {
+            var isPredicted = spawnType == SpawnType.Predicted;
+
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest();
             await testWorld.ConnectAsync(enableGhostReplication: true); // this does a lot of the boilerplate of connecting, ticking, enabling replication
@@ -285,9 +288,16 @@ namespace Unity.Netcode.Tests
             await testWorld.TickMultipleAsync(30);
         }
 
-        [Test]
-        public async Task TestGhostsAreDespawned_WhenDisconnected([Values] bool disconnectedByServer)
+        public enum DisconnectionType
         {
+            DisconnectedByServer,
+            DisconnectedByClient
+        }
+
+        [Test]
+        public async Task TestGhostsAreDespawned_WhenDisconnected([Values] DisconnectionType disconnectionType)
+        {
+            var disconnectedByServer = disconnectionType == DisconnectionType.DisconnectedByServer;
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest();
 
@@ -348,6 +358,175 @@ namespace Unity.Netcode.Tests
             // make sure nothing happens after this
             await testWorld.TickMultipleAsync(10);
             Assert.AreEqual(0, GameObject.FindObjectsByType<GhostObject>().Where(ghost => !ghost.IsPrefab()).ToArray().Length, "Found GO ghosts when there should have been no spawn");
+        }
+
+        // A predicted ghost takes 3 ticks to reach the client and 4 to disappear again, matching TestSimpleSpawnTimings above.
+        const int k_TicksBeforeSpawn = 3;
+        const int k_TicksBeforeDespawn = 4;
+
+        [Test(Description = "Validates assumptions regarding spawn/despawn GameObject timings when DelaySpawning=true")]
+        public async Task DelayedSpawn_TestSimpleSpawnTimings([Values] SpawnType spawnType)
+        {
+            var isPredicted = spawnType == SpawnType.Predicted;
+
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("DelayedSpawnCube", true, true, isPredicted ? GhostMode.Predicted : GhostMode.Interpolated);
+
+            int ticksBeforeSpawn = isPredicted ? 3 : 6;
+            int ticksBeforeDespawn = isPredicted ? 4 : 6;
+
+            var serverObj = Object.Instantiate(prefab);
+            var serverGhost = serverObj.GetComponent<GhostObject>();
+            await testWorld.TickMultipleAsync(ticksBeforeSpawn);
+
+            Assert.That(serverGhost.IsSpawned, Is.False, "instantiating a DelaySpawning ghost must not spawn it");
+            Assert.That(PredictionCallbackHelper.ServerInstances.Count, Is.EqualTo(0), "server ghost should not be spawned yet");
+            Assert.That(PredictionCallbackHelper.ClientInstances.Count, Is.EqualTo(0), "nothing should have replicated to the client yet");
+
+            serverGhost.Spawn();
+            await testWorld.TickMultipleAsync(ticksBeforeSpawn);
+
+            Assert.That(serverGhost.IsSpawned, Is.True, "ghost should be spawned after Spawn()");
+            Assert.That(PredictionCallbackHelper.ServerInstances.Count, Is.EqualTo(1), "server ghost should be spawned");
+            Assert.That(PredictionCallbackHelper.ClientInstances.Count, Is.EqualTo(1), "ghost should have replicated to the client");
+            var clientInstance = PredictionCallbackHelper.ClientInstances[0];
+            var clientGhost = clientInstance.GetComponent<GhostObject>();
+            Assert.That(serverGhost.IsSpawned, Is.True, "Server IsSpawned should now be true");
+            Assert.That(clientGhost.IsSpawned, Is.True, "Client IsSpawned should now be true");
+
+            serverGhost.Despawn();
+            await testWorld.TickMultipleAsync(ticksBeforeDespawn);
+
+            Assert.That(serverObj == null, Is.False, "GameObject instance should still exist");
+            Assert.That(serverGhost.IsSpawned, Is.False, "ghost should no longer be spawned after Despawn()");
+            Assert.That(PredictionCallbackHelper.ServerInstances.Count, Is.EqualTo(0), "server ghost should be spawned");
+            Assert.That(PredictionCallbackHelper.ClientInstances.Count, Is.EqualTo(0), "client ghost should be gone after Despawn()");
+            Assert.IsTrue(serverObj != null, "Despawn() must not destroy the server GameObject, unlike Destroy()");
+            Assert.IsTrue(clientInstance == null, "Despawn() must destroy the client GameObject");
+
+            Object.Destroy(serverObj);
+            await testWorld.TickMultipleAsync(ticksBeforeDespawn); // Wait a few ticks to ensure no errors were thrown on destroy
+            Assert.AreEqual(0, PredictionCallbackHelper.ClientInstances.Count);
+            Assert.AreEqual(0, PredictionCallbackHelper.ServerInstances.Count);
+        }
+
+        public enum PrefabType
+        {
+            DelayedSpawn,
+            ImmediateSpawn,
+        }
+
+        [Test(Description = "OnGhostSpawn/OnGhostDespawn fire on the authority for both delay-spawned and regular ghosts")]
+        public async Task TestCallbacksFireAsExpected([Values] PrefabType spawnType)
+        {
+            var delaySpawning = spawnType == PrefabType.DelayedSpawn;
+
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var serverSpawnCount = 0;
+            var serverDespawnCount = 0;
+            var clientSpawnCount = 0;
+            var clientDespawnCount = 0;
+
+            var prefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("DelayedSpawnCube", false, delaySpawning);
+            prefab.CallbackHolder.OnGhostSpawnEvent += obj =>
+            {
+                var ghostObj = obj.GetComponent<GhostObject>();
+                if (ghostObj.IsServer)
+                {
+                    serverSpawnCount++;
+                    return;
+                }
+                clientSpawnCount++;
+            };
+            prefab.CallbackHolder.OnGhostDespawnEvent += obj =>
+            {
+                var ghostObj = obj.GetComponent<GhostObject>();
+                if (ghostObj.IsServer)
+                {
+                    serverDespawnCount++;
+                    return;
+                }
+                clientDespawnCount++;
+            };
+            Netcode.RegisterPrefab(prefab.gameObject);
+
+            await testWorld.TickMultipleAsync(1); // spawning doesn't happen until prefab has been acked, so need to wait a tick
+
+            var serverObj = Object.Instantiate(prefab);
+            var serverGhost = serverObj.GetComponent<GhostObject>();
+            await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+
+            if (delaySpawning)
+            {
+                // With delaySpawning, no callbacks should be called from instantiate
+                Assert.That(serverSpawnCount, Is.EqualTo(0), "Invalid server OnGhostSpawn count after instantiate");
+                Assert.That(clientSpawnCount, Is.EqualTo(0), "Invalid client OnGhostSpawn count after instantiate");
+
+                // Now spawn the ghost
+                serverGhost.Spawn();
+                await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+            }
+
+            // All spawns should have fired now
+            Assert.That(serverSpawnCount, Is.EqualTo(1), "Server OnGhostSpawn should have been invoked exactly once");
+            Assert.That(clientSpawnCount, Is.EqualTo(1), "With only one client, OnGhostSpawn() should have been invoked exactly once");
+
+            // Sanity check
+            Assert.That(serverDespawnCount, Is.EqualTo(0), "Server OnGhostDespawn must not have run yet");
+            Assert.That(clientDespawnCount, Is.EqualTo(0), "Client OnGhostDespawn must not have run yet");
+
+            // Despawn if needed
+            if (delaySpawning)
+            {
+                serverGhost.Despawn();
+                await testWorld.TickMultipleAsync(k_TicksBeforeDespawn);
+
+                Assert.That(serverDespawnCount, Is.EqualTo(1), "Server OnGhostDespawn should have been invoked");
+                Assert.That(serverDespawnCount, Is.EqualTo(1), "Client OnGhostDespawn should have been invoked");
+            }
+
+            // Now destroy the object
+            Object.Destroy(serverObj.gameObject);
+            await testWorld.TickMultipleAsync(k_TicksBeforeDespawn);
+
+            Assert.That(serverDespawnCount, Is.EqualTo(1), "Server OnGhostDespawn should have been invoked exactly once");
+            Assert.That(clientDespawnCount, Is.EqualTo(1), "With only one client, OnGhostDespawn() should have been invoked exactly once");
+        }
+
+        [Test(Description = "Ensures that calling Spawn or Despawn when not allowed logs the expected errors.")]
+        public async Task TestSpawnMethodsLogUsefulErrorMessages()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var immediatePrefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("MisuseImmediate", delaySpawning: false);
+            var delayedPrefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("MisuseDelayed");
+            await testWorld.TickMultipleAsync(1);
+
+            var immediateGhost = Object.Instantiate(immediatePrefab).GetComponent<GhostObject>();
+            var delayedGhost = Object.Instantiate(delayedPrefab).GetComponent<GhostObject>();
+            await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+
+            LogAssert.Expect(LogType.Error, new Regex(".*Manual spawning is only valid when DelaySpawning is set.*"));
+            immediateGhost.Spawn();
+
+            LogAssert.Expect(LogType.Error, new Regex(".*Despawning is only valid when DelaySpawning is set.*"));
+            immediateGhost.Despawn();
+            Assert.That(immediateGhost.IsSpawned, Is.True, "a rejected Despawn() must leave the ghost spawned");
+
+            LogAssert.Expect(LogType.Error, new Regex(".*Cannot despawn an object that is not spawned.*"));
+            delayedGhost.Despawn();
+
+            delayedGhost.Spawn();
+            await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+
+            LogAssert.Expect(LogType.Error, new Regex(".*Ghost was already spawned.*"));
+            delayedGhost.Spawn();
+            Assert.That(delayedGhost.IsSpawned, Is.True, "a rejected double Spawn() must leave the ghost spawned");
         }
     }
 }

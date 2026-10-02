@@ -91,3 +91,10 @@ Your input data for the current simulated tick will be updated automatically by 
 If using the legacy commands, you need to check or retrieve the input buffer yourself.
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/prediction-n4e.cs#Commands)]
+
+## Additional resources
+
+- [Prediction smoothing](prediction-smoothing.md)
+- [Prediction switching](prediction-switching.md)
+- [Prediction edge cases and known issues](prediction-details.md)
+- [Prediction Tracing Tool](testing/prediction-tracing-tool.md)

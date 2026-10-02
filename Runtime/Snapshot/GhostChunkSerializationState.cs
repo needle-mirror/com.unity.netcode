@@ -19,6 +19,13 @@ namespace Unity.Netcode.LowLevel.Unsafe
         // Cached here for perf.
         public ushort baseImportance;
         public ushort maxSendRateAsSimTickInterval;
+        /// <summary>
+        /// The per-ghost-type snapshot history size (resolved and clamped), cached from <see cref="GhostCollectionPrefabSerializer" />.
+        /// </summary>
+        /// <remarks>
+        /// Must be set before <see cref="AllocateSnapshotData" />, as the memory layout depends on it.
+        /// </remarks>
+        public int snapshotHistorySize;
 
         // the entity and data arrays are 2d arrays (chunk capacity * max snapshots)
         // Find baseline by finding the largest tick not at writeIndex which has been acked by the other end
@@ -66,9 +73,9 @@ namespace Unity.Netcode.LowLevel.Unsafe
 
         // The memory layout of the snapshot data is (all items are rounded up to an even 16 bytes)
         // MetaData properties which change frequently
-        // uint[GhostSystemConstants.SnapshotHistorySize] snapshot index, the tick for each history position
-        // uint[GhostSystemConstants.SnapshotHistorySize+31 / 32] snapshot is acked, one bit per history position
-        // begin array[GhostSystemConstants.SnapshotHistorySize], the following are interleaved, one of these per history position
+        // uint[snapshotHistorySize] snapshot index, the tick for each history position
+        // uint[snapshotHistorySize+31 / 32] snapshot is acked, one bit per history position
+        // begin array[snapshotHistorySize], the following are interleaved, one of these per history position
         //     Entity[capacity], the entity which this history position is for, if it does not match current entity the snapshot cannot be used
         //     byte[capacity * snapshotSize], the raw snapshot data for each entity in the chunk
         // end array
@@ -79,14 +86,17 @@ namespace Unity.Netcode.LowLevel.Unsafe
         // This must match the MetaData struct
         const int MetaDataSizeInInts = 9;
         internal static void ValidateMetaDataSize() => UnityEngine.Assertions.Assert.AreEqual(sizeof(MetaData), MetaDataSizeInInts * 4);
-        // 4 is size of uint in bytes, the chunk size is in bytes
-        const int DataPerChunkSize = (4 * (MetaDataSizeInInts + GhostSystemConstants.SnapshotHistorySize + ((GhostSystemConstants.SnapshotHistorySize+31)>>5)) + 15) & (~15);
+        /// <summary>
+        /// Cached chunk size in bytes.
+        /// Calculated in <see cref="AllocateSnapshotData" /> based on the <see cref="snapshotHistorySize" />.
+        /// </summary>
+        private int dataPerChunkSize;
 
         // Buffers, due to their dynamic nature, require another history container.
         // The buffers contents are stored in a dynamic array that can grow to accomodate more data as needed. Also, the snapshot dynamic storage
         // can handle different kind of DynamicBuffer element type. Each serialized buffer contents size (len * ComponentSnapshotSize) is aligned to 16 bytes
         // The memory layout is:
-        // begin array[GhostSystemConstants.SnapshotHistorySize]
+        // begin array[snapshotHistorySize]
         //     uint dynamicDataSize[capacity]  total buffers data used by each entity in the chunk, aligned to 16 bytes
         //     beginArray[current buffers in the chunk]
         //         uints[Len*ChangeBitMaskUintSize] the elements changemask, aligned to 16 bytes
@@ -95,19 +105,26 @@ namespace Unity.Netcode.LowLevel.Unsafe
         // end
         private byte* snapshotDynamicData;
         private int snapshotDynamicCapacity;
+        private int snapshotDynamicSlotStride;
 
 
         public void AllocateSnapshotData(int serializerDataSize, int chunkCapacity)
         {
+#if ENABLE_UNITY_COLLECTIONS_CHECKS
+            if (snapshotHistorySize < GhostSystemConstants.MinSnapshotHistorySize || snapshotHistorySize > GhostSystemConstants.MaxSnapshotHistorySize)
+                throw new InvalidOperationException($"snapshotHistorySize ({snapshotHistorySize}) must be set within [{GhostSystemConstants.MinSnapshotHistorySize}, {GhostSystemConstants.MaxSnapshotHistorySize}] before calling AllocateSnapshotData.");
+#endif
+            dataPerChunkSize = (4 * (MetaDataSizeInInts + snapshotHistorySize + ((snapshotHistorySize+31)>>5)) + 15) & (~15);
             allocatedChunkCapacity = chunkCapacity;
             allocatedDataSize = serializerDataSize;
             snapshotData = (byte*) UnsafeUtility.Malloc(
                 CalculateSize(serializerDataSize, chunkCapacity), 16, Allocator.Persistent);
 
             // Just clear snapshot index
-            UnsafeUtility.MemClear(snapshotData, DataPerChunkSize);
+            UnsafeUtility.MemClear(snapshotData, dataPerChunkSize);
             snapshotDynamicData = null;
             snapshotDynamicCapacity = 0;
+            snapshotDynamicSlotStride = 0;
         }
 
         public void FreeSnapshotData()
@@ -118,6 +135,7 @@ namespace Unity.Netcode.LowLevel.Unsafe
             snapshotData = null;
             snapshotDynamicData = null;
             snapshotDynamicCapacity = 0;
+            snapshotDynamicSlotStride = 0;
         }
 
         public bool IsSameSizeAndCapacity(int size, int capacity)
@@ -206,29 +224,29 @@ namespace Unity.Netcode.LowLevel.Unsafe
         }
         public bool HasAckFlag(int pos)
         {
-            var idx = GhostSystemConstants.SnapshotHistorySize + (pos>>5);
+            var idx = snapshotHistorySize + (pos>>5);
             uint bit = 1u<<(pos&31);
             return (GetSnapshotIndex()[idx] & bit) != 0;
         }
         public void SetAckFlag(int pos)
         {
-            var idx = GhostSystemConstants.SnapshotHistorySize + (pos>>5);
+            var idx = snapshotHistorySize + (pos>>5);
             uint bit = 1u<<(pos&31);
             GetSnapshotIndex()[idx] |= bit;
         }
         public void ClearAckFlag(int pos)
         {
-            var idx = GhostSystemConstants.SnapshotHistorySize + (pos>>5);
+            var idx = snapshotHistorySize + (pos>>5);
             uint bit = 1u<<(pos&31);
             GetSnapshotIndex()[idx] &= (~bit);
         }
 
 
-        private static int CalculateSize(int serializerDataSize, int chunkCapacity)
+        private int CalculateSize(int serializerDataSize, int chunkCapacity)
         {
             int entitySize = (UnsafeUtility.SizeOf<Entity>() * chunkCapacity + 15) & (~15);
             int dataSize = (serializerDataSize * chunkCapacity + 15) & (~15);
-            return DataPerChunkSize + GhostSystemConstants.SnapshotHistorySize * (entitySize + dataSize);
+            return dataPerChunkSize + snapshotHistorySize * (entitySize + dataSize);
         }
 
         public uint* GetSnapshotIndex()
@@ -240,27 +258,27 @@ namespace Unity.Netcode.LowLevel.Unsafe
         public Entity* GetEntity(int serializerDataSize, int chunkCapacity, int historyPosition)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            if (historyPosition < 0 || historyPosition >= GhostSystemConstants.SnapshotHistorySize)
+            if (historyPosition < 0 || historyPosition >= snapshotHistorySize)
                 throw new IndexOutOfRangeException("Reading invalid history position");
             if (serializerDataSize != allocatedDataSize || chunkCapacity != allocatedChunkCapacity)
                 throw new IndexOutOfRangeException("Chunk capacity or data size changed");
 #endif
             int entitySize = (UnsafeUtility.SizeOf<Entity>() * chunkCapacity + 15) & (~15);
             int dataSize = (serializerDataSize * chunkCapacity + 15) & (~15);
-            return (Entity*) (snapshotData + DataPerChunkSize + historyPosition * (entitySize + dataSize));
+            return (Entity*) (snapshotData + dataPerChunkSize + historyPosition * (entitySize + dataSize));
         }
 
         public byte* GetData(int serializerDataSize, int chunkCapacity, int historyPosition)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            if (historyPosition < 0 || historyPosition >= GhostSystemConstants.SnapshotHistorySize)
+            if (historyPosition < 0 || historyPosition >= snapshotHistorySize)
                 throw new IndexOutOfRangeException("Reading invalid history position");
             if (serializerDataSize != allocatedDataSize || chunkCapacity != allocatedChunkCapacity)
                 throw new IndexOutOfRangeException("Chunk capacity or data size changed");
 #endif
             int entitySize = (UnsafeUtility.SizeOf<Entity>() * chunkCapacity + 15) & (~15);
             int dataSize = (serializerDataSize * chunkCapacity + 15) & (~15);
-            return (snapshotData + DataPerChunkSize + entitySize + historyPosition * (entitySize + dataSize));
+            return (snapshotData + dataPerChunkSize + entitySize + historyPosition * (entitySize + dataSize));
         }
 
         /// <summary>
@@ -276,7 +294,7 @@ namespace Unity.Netcode.LowLevel.Unsafe
         public byte* GetDynamicDataPtr(int historyPosition, int chunkCapacity, out int capacity)
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-            if (historyPosition < 0 || historyPosition >= GhostSystemConstants.SnapshotHistorySize)
+            if (historyPosition < 0 || historyPosition >= snapshotHistorySize)
                 throw new IndexOutOfRangeException("Reading invalid history position");
 #endif
             //If the chunk state has just been created the dynamic data ptr must be allocated
@@ -287,9 +305,8 @@ namespace Unity.Netcode.LowLevel.Unsafe
                 return null;
             }
             var headerSize = GetDynamicDataHeaderSize(chunkCapacity);
-            var slotStride = snapshotDynamicCapacity / GhostSystemConstants.SnapshotHistorySize;
-            capacity = slotStride - headerSize;
-            return snapshotDynamicData + slotStride*historyPosition;
+            capacity = snapshotDynamicSlotStride - headerSize;
+            return snapshotDynamicData + snapshotDynamicSlotStride*historyPosition;
         }
 
         static public int GetDynamicDataHeaderSize(int chunkCapacity)
@@ -299,29 +316,28 @@ namespace Unity.Netcode.LowLevel.Unsafe
 
         public void EnsureDynamicDataCapacity(int historySlotCapacity, int chunkCapacity)
         {
-            //Get the next pow2 that fit the required size
             var headerSize = GetDynamicDataHeaderSize(chunkCapacity);
             var wantedSize = GhostComponentSerializer.SnapshotSizeAligned(historySlotCapacity + headerSize);
-            var newCapacity = math.ceilpow2(wantedSize * GhostSystemConstants.SnapshotHistorySize);
+            var newSlotStride = math.ceilpow2(wantedSize);
+            var newCapacity = newSlotStride * snapshotHistorySize;
             if (snapshotDynamicCapacity < newCapacity)
             {
                 var temp = (byte*)UnsafeUtility.Malloc(newCapacity, 16, Allocator.Persistent);
                 //Copy the old content
                 if (snapshotDynamicData != null)
                 {
-                    var slotSize = snapshotDynamicCapacity / GhostSystemConstants.SnapshotHistorySize;
-                    var newSlotSize = newCapacity / GhostSystemConstants.SnapshotHistorySize;
                     var sourcePtr = snapshotDynamicData;
                     var destPtr = temp;
-                    for (int i = 0; i < GhostSystemConstants.SnapshotHistorySize; ++i)
+                    for (int i = 0; i < snapshotHistorySize; ++i)
                     {
-                        UnsafeUtility.MemCpy(destPtr, sourcePtr,slotSize);
-                        destPtr += newSlotSize;
-                        sourcePtr += slotSize;
+                        UnsafeUtility.MemCpy(destPtr, sourcePtr,snapshotDynamicSlotStride);
+                        destPtr += newSlotStride;
+                        sourcePtr += snapshotDynamicSlotStride;
                     }
                     UnsafeUtility.Free(snapshotDynamicData, Allocator.Persistent);
                 }
                 snapshotDynamicCapacity = newCapacity;
+                snapshotDynamicSlotStride = newSlotStride;
                 snapshotDynamicData = temp;
             }
         }

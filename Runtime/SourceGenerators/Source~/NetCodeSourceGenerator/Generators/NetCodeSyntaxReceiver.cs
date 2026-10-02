@@ -9,13 +9,13 @@ namespace Unity.Netcode.Generators
     {
         readonly public List<SyntaxNode> Variants;
         readonly public List<SyntaxNode> Candidates;
-        readonly public List<SyntaxNode> Remotes;
+        readonly public List<SyntaxNode> RPCs;
 
         public NetCodeSyntaxReceiver()
         {
             Variants = new List<SyntaxNode>();
             Candidates = new List<SyntaxNode>();
-            Remotes = new List<SyntaxNode>();
+            RPCs = new List<SyntaxNode>();
         }
 
         ///<summary>
@@ -40,7 +40,7 @@ namespace Unity.Netcode.Generators
         {
             using (new Profiler.Auto("OnVisitSyntaxNode"))
             {
-                // Functions are allowed if they have the [Remote] attribute
+                // Functions are allowed if they have the [RPC] attribute
                 if (syntaxNode is MethodDeclarationSyntax methodNode)
                 {
                     foreach (var list in methodNode.AttributeLists)
@@ -48,10 +48,10 @@ namespace Unity.Netcode.Generators
                         foreach (var a in list.Attributes)
                         {
                             var attr = a.Name.IsKind(SyntaxKind.QualifiedName) ? ((QualifiedNameSyntax)a.Name).Right : a.Name;
-                            if (attr.ToString() is "Remote" or "RemoteAttribute")
+                            if (attr.ToString() is "RPC" or "RPCAttribute")
                             {
-                                // Add methods with the Remote attribute for consideration too
-                                Remotes.Add(methodNode);
+                                // Add methods with the RPC attribute for consideration too
+                                RPCs.Add(methodNode);
                                 return;
                             }
                         }
@@ -77,7 +77,7 @@ namespace Unity.Netcode.Generators
                 if(structNode.TypeParameterList != null)
                     return;
 
-                //Check for Variant and Remotes attributes
+                //Check for Variant and RPC attributes
                 foreach (var list in structNode.AttributeLists)
                 {
                     foreach (var a in list.Attributes)
@@ -90,9 +90,9 @@ namespace Unity.Netcode.Generators
                             return;
                         }
 
-                        if (attr.ToString() is "Remote" or "RemoteAttribute")
+                        if (attr.ToString() is "CustomMessage" or "CustomMessageAttribute")
                         {
-                            Remotes.Add(structNode);
+                            RPCs.Add(structNode);
                             return;
                         }
                     }

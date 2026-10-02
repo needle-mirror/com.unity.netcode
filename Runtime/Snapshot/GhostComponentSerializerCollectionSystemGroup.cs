@@ -804,7 +804,7 @@ namespace Unity.Netcode
         {
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             if (hash == 0)
-                throw new InvalidOperationException($"Cannot add variant for context '{context}' as hash is zero! Set hashes for all variants via `GhostVariantsUtility` and ensure you've rebuilt NetCode 'Source Generators'.");
+                throw new InvalidOperationException($"Cannot add variant for context '{context}' as hash is zero! Set hashes for all variants via `GhostVariantsUtility` and ensure you've rebuilt Netcode 'Source Generators'.");
 #endif
         }
 

@@ -142,7 +142,7 @@ Now you have set up your code, open __Multiplayer__ > __PlayMode Tools__ and set
 
 Now that you have the server-client instance running in the Editor, you might want to see what it would be like to test connecting another client. To do this follow these steps:
 
-- Verify that your __Project Settings__ > __Entities__ > __Build__ > __NetCode Client Target__ is set to *ClientAndServer*.
+- Verify that your __Project Settings__ > __Entities__ > __Build__ > __Netcode Client Target__ is set to *ClientAndServer*.
 - Make a development build and run that standalone build.
 - Select the __Multiplayer__ menu bar option and select the Editor __PlayMode Tools__ window.
   - Set the **PlayMode Type** to: Client

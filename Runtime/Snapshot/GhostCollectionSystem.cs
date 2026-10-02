@@ -70,6 +70,7 @@ namespace Unity.Netcode
         }
         private byte m_ComponentCollectionInitialized;
         private Entity m_CollectionSingleton;
+        private int m_GhostPrefabLoadingTimeout;
 #if UNITY_EDITOR || NETCODE_DEBUG
         private NativeList<PredictionErrorNames> m_PredictionErrorNames;
         private NativeList<FixedString64Bytes> m_GhostNames;
@@ -185,6 +186,7 @@ namespace Unity.Netcode
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.NumComponents));
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.NumChildComponents));
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.SnapshotSize));
+            ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.SnapshotHistorySize));
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.ChangeMaskBits));
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.PredictionOwnerOffset));
             ghostTypeHash = TypeHash.CombineFNV1A64(ghostTypeHash, TypeHash.FNV1A64(ghostType.OwnerPredicted));
@@ -206,7 +208,6 @@ namespace Unity.Netcode
         }
 
         /// <inheritdoc/>
-        [BurstCompile]
         public void OnCreate(ref SystemState state)
         {
             state.RequireForUpdate<GhostCollection>();
@@ -283,17 +284,14 @@ namespace Unity.Netcode
                 RuntimeStripPrefabs(state.EntityManager, in netDebug, m_RuntimeStripQuery);
             }
 
+            m_GhostPrefabLoadingTimeout = NetcodeConfig.Global ? NetcodeConfig.Global.GhostPrefabLoadingTimeout : NetcodeConfigConstants.GhostPrefabLoadingTimeout;
         }
 
         /// <inheritdoc/>
         [BurstCompile]
         public void OnDestroy(ref SystemState state)
         {
-            var codePrefabs = state.EntityManager.GetBuffer<CodeGhostPrefab>(m_CodePrefabSingleton);
-            for (var i = 0; i < codePrefabs.Length; ++i)
-            {
-                codePrefabs[i].blob.Dispose();
-            }
+            DisposeCodeGhostPrefabBlobs(state.EntityManager.GetBuffer<CodeGhostPrefab>(m_CodePrefabSingleton));
             state.EntityManager.DestroyEntity(m_CodePrefabSingleton);
             if (m_AllComponentTypes.IsCreated)
                 m_AllComponentTypes.Dispose();
@@ -310,6 +308,21 @@ namespace Unity.Netcode
             m_GhostTypeToGhostCollectionPrefab.Dispose();
             m_GhostPrefabForGhostType.Dispose();
             m_PendingAssignment.Dispose();
+        }
+
+        /// <summary>
+        /// Disposes the blob asset of every entry in a <see cref="CodeGhostPrefab"/> buffer and then clears the buffer.
+        /// </summary>
+        /// <remarks>
+        /// These blobs have <see cref="Allocator.Persistent"/>. They need to be explicitly disposed before the buffer is cleared.
+        /// </remarks>
+        internal static void DisposeCodeGhostPrefabBlobs(DynamicBuffer<CodeGhostPrefab> codePrefabs)
+        {
+            for (var i = 0; i < codePrefabs.Length; ++i)
+            {
+                codePrefabs[i].blob.Dispose();
+            }
+            codePrefabs.Clear();
         }
 
         struct AddComponentCtx
@@ -631,7 +644,10 @@ namespace Unity.Netcode
                 {
                     if (hash == 0)
                     {
-                        FixedString4096Bytes error = $@"The ghost prefab collection contains a ghost which does not have a valid prefab on the client! Ghost: '{ctx.ghostName}' ('{entityPrefabName}').
+                        if (m_GhostPrefabLoadingTimeout != -1 && ghost.CreationTime + m_GhostPrefabLoadingTimeout <= state.WorldUnmanaged.Time.ElapsedTime)
+                        {
+                            FixedString4096Bytes error = $@"The ghost prefab collection contains a ghost which does not have a valid prefab on the client! Ghost: '{ctx.ghostName}' ('{entityPrefabName}').
+Ghost prefab loading timeout has expired (CreationTime={ghost.CreationTime}, ElapsedTime={state.WorldUnmanaged.Time.ElapsedTime}, GhostPrefabLoadingTimeout={m_GhostPrefabLoadingTimeout}).
 Netcode requires all ghost prefabs to be already loaded and registered when receiving state replication for them.
 
 This could be caused by the client not loading the same subscenes as the server (or not in a timely manner) while the network connection is in game already (has `NetworkStreamInGame` component). It could also happen when creating prefabs at runtime. So if you used GhostPrefabCreation.ConvertToGhostPrefab() remember to do it on BOTH server AND client EntityManagers.
@@ -645,14 +661,17 @@ GhostPrefabCreation.ConvertToGhostPrefab(clientEntityManager, clientPrefab, conf
 
 Note: GameObject baking with GhostAuthoringComponent handles this automatically.";
 #if UNITY_EDITOR || ENABLE_UNITY_COLLECTIONS_CHECKS
-                        BurstDiscardAppendBetterExceptionMessage(ghost, ref error, ref state);
+                            BurstDiscardAppendBetterExceptionMessage(ghost, ref error, ref state);
 #endif
-                        netDebug.LogError(error);
+                            netDebug.LogError(error);
+                            ++ghostPrefabSerializerErrors;
+                            continue;
+                        }
+                        // Must stop processing as otherwise the ghost type index for the prefab serializer buffer and
+                        // the ghost collection prefab buffer could go out of sync, when the ghost is ready we can proceed with prefab processing
+                        break;
                     }
-                    else
-                    {
-                        netDebug.LogError($"Received a ghost - {ctx.ghostName} - from the server which has a different hash on the client (got {ghost.Hash} but expected {hash}). GhostPrefab: {ghost.GhostPrefab} ('{entityPrefabName}').");
-                    }
+                    netDebug.LogError($"Received a ghost - {ctx.ghostName} - from the server which has a different hash on the client (got {ghost.Hash} but expected {hash}). GhostPrefab: {ghost.GhostPrefab} ('{entityPrefabName}').");
                     ++ghostPrefabSerializerErrors;
                     continue;
                 }
@@ -700,7 +719,7 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
                 if (SystemAPI.TryGetSingletonBuffer<PredictionErrorNames>(out var predictionErrors))
                     UpdatePredictionErrorNames(predictionErrors, m_PredictionErrorNames);
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-                Assertions.Assert.AreEqual(m_PredictionErrorNames.Length, m_currentPredictionErrorNamesCount);
+                UnityEngine.Assertions.Assert.AreEqual(m_PredictionErrorNames.Length, m_currentPredictionErrorNamesCount);
 #endif
                 m_PrevPredictionErrorNamesCount = m_PredictionErrorNames.Length;
                 m_PrevGhostNamesCount = m_GhostNames.Length;
@@ -709,15 +728,11 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
             m_HasGhostNamesSingleton = SystemAPI.HasSingleton<GhostNames>();
             m_HasPredictionErrorNamesSingleton = SystemAPI.HasSingleton<PredictionErrorNames>();
 #endif
+            ref var ghostCollectionRef = ref SystemAPI.GetSingletonRW<GhostCollection>().ValueRW;
+            ghostCollectionRef.NumLoadedPrefabs = ctx.ghostPrefabSerializerCollection.Length;
+            ghostCollectionRef.IsInGame = true;
 #if UNITY_EDITOR || NETCODE_DEBUG
-            ref var ghostCollectionRef = ref SystemAPI.GetSingletonRW<GhostCollection>().ValueRW;
-            ghostCollectionRef.NumLoadedPrefabs = ctx.ghostPrefabSerializerCollection.Length;
             ghostCollectionRef.NumPredictionErrors = m_currentPredictionErrorCount;
-            ghostCollectionRef.IsInGame = true;
-#else
-            ref var ghostCollectionRef = ref SystemAPI.GetSingletonRW<GhostCollection>().ValueRW;
-            ghostCollectionRef.NumLoadedPrefabs = ctx.ghostPrefabSerializerCollection.Length;
-            ghostCollectionRef.IsInGame = true;
 #endif
         }
 
@@ -807,6 +822,9 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
             // Check for collisions with code prefabs
             for (int codePrefabIdx = 0; codePrefabIdx < codePrefabs.Length; ++codePrefabIdx)
             {
+                // Skip validating against stale entity prefabs in case it was deleted earlier
+                if (!ghostTypeFromEntity.HasComponent(codePrefabs[codePrefabIdx].entity))
+                    continue;
                 if (ent != codePrefabs[codePrefabIdx].entity && ghostTypeFromEntity[codePrefabs[codePrefabIdx].entity] == ghostType)
                 {
                     var ghostNameFs = new FixedString64Bytes();
@@ -869,6 +887,7 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
                 PartialComponents = 0,
                 BaseImportance = ghostMetaData.Importance,
                 MaxSendRateAsSimTickInterval = tickRate.CalculateNetworkSendIntervalOfGhostInTicks(ghostMetaData.MaxSendRate),
+                SnapshotHistorySize = (int)ghostMetaData.SnapshotHistorySize,
                 FallbackPredictionMode = fallbackPredictionMode,
                 IsGhostGroup = state.EntityManager.HasComponent<GhostGroup>(prefabEntity) ? 1 : 0,
                 StaticOptimization = (byte)(ghostMetaData.StaticOptimization ? 1 :0),
@@ -1237,7 +1256,7 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
         private void ProcessPendingNameAssignments(DynamicBuffer<GhostComponentSerializer.State> ghostComponentSerializers)
         {
             var appendIndex = m_PredictionErrorNames.Length;
-            Assertions.Assert.IsTrue(m_currentPredictionErrorNamesCount >= m_PredictionErrorNames.Length);
+            UnityEngine.Assertions.Assert.IsTrue(m_currentPredictionErrorNamesCount >= m_PredictionErrorNames.Length);
             m_PredictionErrorNames.ResizeUninitialized(m_currentPredictionErrorNamesCount);
             foreach (var nameToAssign in m_PendingNameAssignments)
             {
@@ -1314,9 +1333,47 @@ Note: GameObject baking with GhostAuthoringComponent handles this automatically.
                 }
                 //Assign the subset of names available. This must be always less or equals
                 serializer.NumPredictionErrorNames = m_PredictionErrorNamesStartEndCache.Length - serializer.FirstNameIndex;
-                Assertions.Assert.IsTrue(serializer.NumPredictionErrorNames <= serializer.NumPredictionErrors);
+                UnityEngine.Assertions.Assert.IsTrue(serializer.NumPredictionErrorNames <= serializer.NumPredictionErrors);
             }
         }
 #endif
+    }
+
+    /// <summary>
+    /// Disabled system that exists to cleanup persistently allocated state in a temp baking world.
+    /// This will properly dispose of allocations inside any orphan <see cref="CodeGhostPrefab"/> blobs.
+    /// </summary>
+    /// <remarks>
+    /// We use temp baking worlds in a few places that never create the <see cref="GhostCollectionSystem"/>.
+    /// <see cref="GhostPrefabCreation.ConvertToGhostPrefab"/> makes a persistent allocation as it bakes a prefab.
+    /// Normally, <see cref="GhostCollectionSystem.OnDestroy"/> cleans up those allocations, but
+    /// if we have a world without a <see cref="GhostCollectionSystem"/>, the persistant allocations causes memory leaks.
+    /// </remarks>
+    [BurstCompile]
+    [WorldSystemFilter(WorldSystemFilterFlags.BakingSystem)]
+    public partial struct GhostCollectionCleanupSystem : ISystem
+    {
+        /// <inheritdoc/>
+        public void OnCreate(ref SystemState state)
+        {
+            state.Enabled = false;
+        }
+
+        /// <inheritdoc/>
+        public void OnDestroy(ref SystemState state)
+        {
+            var em = state.EntityManager;
+            using var codePrefabQuery = em.CreateEntityQuery(new EntityQueryBuilder(Allocator.Temp).WithAll<CodeGhostPrefab>());
+            // If there's no CodeGhostPrefab singleton, there's nothing to dispose.
+            if (!codePrefabQuery.TryGetSingletonEntity<CodeGhostPrefab>(out var codePrefabSingleton))
+            {
+                return;
+            }
+
+            // Dispose of the allocations and destroy the references to the allocations so they can't be disposed twice.
+            var codePrefabs = em.GetBuffer<CodeGhostPrefab>(codePrefabSingleton);
+            GhostCollectionSystem.DisposeCodeGhostPrefabBlobs(codePrefabs);
+            em.DestroyEntity(codePrefabSingleton);
+        }
     }
 }

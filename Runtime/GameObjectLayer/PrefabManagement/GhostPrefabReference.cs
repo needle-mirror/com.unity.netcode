@@ -74,7 +74,7 @@ namespace Unity.Netcode
     {
         public override uint GetVersion()
         {
-            return 8; // NOTE: bump this whenever we're changing the code below
+            return 9; // NOTE: bump this whenever we're changing the code below
         }
 
         void OnPostprocessPrefab(GameObject gameObject)
@@ -82,6 +82,9 @@ namespace Unity.Netcode
             var ghost = gameObject.GetComponent<GhostObject>();
             if (ghost == null)
                 return;
+
+            // Saving the asset GUID on the imported prefab here, as methods such as OnValidate only fills this in when the prefab is edited in the inspector, which isn't guaranteed.
+            ghost.prefabId = UnityEditor.AssetDatabase.AssetPathToGUID(assetPath);
 
             GhostPrefabReference.CreateForPrefab(ghost);
             context.AddObjectToAsset("GhostPrefabReference", ghost.prefabReference);

@@ -3,7 +3,7 @@
 #endif
 using System;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Burst;
 using Unity.Burst.CompilerServices;
 using Unity.Burst.Intrinsics;
@@ -147,8 +147,10 @@ namespace Unity.Netcode
 
         NativeParallelHashMap<int, Entity> m_GhostEntityMap;
         NativeParallelHashMap<SpawnedGhost, Entity> m_SpawnedGhostEntityMap;
+        NativeHashMap<Entity, Entity> m_PlaceholderToPromotedMap;
         NativeList<byte> m_TempDynamicData;
 
+        bool m_AllowClientGhostDeletion;
         NativeArray<int> m_GhostCompletionCount;
         StreamCompressionModel m_CompressionModel;
         static readonly Unity.Profiling.ProfilerMarker k_Scheduling = new Unity.Profiling.ProfilerMarker("GhostReceiveSystem_Scheduling");
@@ -195,6 +197,7 @@ namespace Unity.Netcode
 #endif
             m_GhostEntityMap = new NativeParallelHashMap<int, Entity>(2048, Allocator.Persistent);
             m_SpawnedGhostEntityMap = new NativeParallelHashMap<SpawnedGhost, Entity>(2048, Allocator.Persistent);
+            m_PlaceholderToPromotedMap = new NativeHashMap<Entity, Entity>(64, Allocator.Persistent);
             m_GhostCompletionCount = new NativeArray<int>(3, Allocator.Persistent);
 
             var componentTypes = new NativeArray<ComponentType>(1, Allocator.Temp);
@@ -206,7 +209,7 @@ namespace Unity.Netcode
             FixedString64Bytes spawnedGhostMapName = "SpawnedGhostEntityMapSingleton";
             state.EntityManager.SetName(spawnedGhostMap, spawnedGhostMapName);
             EntitiesStaticInternalAccessBursted.SetHideInHierarchy(state.EntityManager, spawnedGhostMap);
-            SystemAPI.SetSingleton(new SpawnedGhostEntityMap{Value = m_SpawnedGhostEntityMap.AsReadOnly(), SpawnedGhostMapRW = m_SpawnedGhostEntityMap, ClientGhostEntityMap = m_GhostEntityMap});
+            SystemAPI.SetSingleton(new SpawnedGhostEntityMap{Value = m_SpawnedGhostEntityMap.AsReadOnly(), SpawnedGhostMapRW = m_SpawnedGhostEntityMap, ClientGhostEntityMap = m_GhostEntityMap, ClientPlaceholderToPromotedMap = m_PlaceholderToPromotedMap});
 
             FixedString64Bytes ghostCompletionCountName = "GhostCountSingleton";
             state.EntityManager.SetName(ghostCompletionCount, ghostCompletionCountName);
@@ -227,6 +230,10 @@ namespace Unity.Netcode
             m_SubSceneQuery = state.GetEntityQuery(builder);
 
             m_CompressionModel = StreamCompressionModel.Default;
+
+            var prefabLoadingTimeout = NetcodeConfig.Global ? NetcodeConfig.Global.GhostPrefabLoadingTimeout : NetcodeConfigConstants.GhostPrefabLoadingTimeout;
+            if (prefabLoadingTimeout != 0)
+                m_AllowClientGhostDeletion = true;
 
             state.RequireForUpdate<GhostCollection>();
 
@@ -264,6 +271,7 @@ namespace Unity.Netcode
             state.CompleteDependency(); // Make sure we can access the ghost maps
             m_GhostEntityMap.Dispose();
             m_SpawnedGhostEntityMap.Dispose();
+            m_PlaceholderToPromotedMap.Dispose();
 
             m_GhostCompletionCount.Dispose();
             m_TempDynamicData.Dispose();
@@ -290,6 +298,10 @@ namespace Unity.Netcode
                     {
                         oneDespawn = new GhostDespawnSystem.DelayedDespawnGhost() { entity = entity, }
                     });
+
+                    // Don't destroy the entity here, GhostFields must stay readable from the GameObject's OnDestroy.
+                    // GhostGameObjectDespawnManagedSystem destroys it after the GameObject, like the regular despawn path does.
+                    return;
                 }
                 CommandBuffer.DestroyEntity(index, entity);
             }
@@ -376,6 +388,8 @@ namespace Unity.Netcode
             [ReadOnly] public ComponentLookup<PredictedGhost> PredictedFromEntity;
             public ComponentLookup<GhostInstance> GhostFromEntity;
             public byte IsThinClient;
+            public double CurrentTime;
+            public bool AllowClientGhostDeletion;
 
             public EntityCommandBuffer CommandBuffer;
             public Entity GhostSpawnEntity;
@@ -463,7 +477,7 @@ namespace Unity.Netcode
                             // TODO: I may achieve this also by tracking the lenght of the ghostCollection itself
                             PendingGhostPrefabAssignment[default] = 1;
                             // This just adds the type, the prefab entity will be populated by the GhostCollectionSystem
-                            ghostCollection.Add(new GhostCollectionPrefab{GhostType = type, GhostPrefab = Entity.Null, Hash = hash, Loading = GhostCollectionPrefab.LoadingState.NotLoading});
+                            ghostCollection.Add(new GhostCollectionPrefab{GhostType = type, GhostPrefab = Entity.Null, Hash = hash, Loading = GhostCollectionPrefab.LoadingState.NotLoading, CreationTime = CurrentTime});
                         }
                         else if (type != ghostCollection[firstPrefab+i].GhostType || hash != ghostCollection[firstPrefab+i].Hash)
                         {
@@ -518,8 +532,15 @@ namespace Unity.Netcode
 
                     if (!GhostFromEntity.TryGetComponent(ent, out var ghostInstance))
                     {
-                        NetDebug.LogError($"Trying to despawn a ghost (GID:{ghostId}, {ent.ToFixedString()}) which is in the ghost map but does not have a ghost component. This can happen if you manually delete a ghost on the client.");
-                        continue;
+                        // We have a despawn for a ghost which the client already destroyed, so we can't lookup the
+                        // ghost type to see if this is a case of the client unloading the ghost prefab data, so just
+                        // check if delayed ghost prefab loading was enabled
+                        if (!AllowClientGhostDeletion)
+                        {
+                            NetDebug.LogError(
+                                $"Trying to despawn a ghost (GID:{ghostId}, {ent.ToFixedString()}) which is in the ghost map but does not have a ghost component. This can happen if you manually delete a ghost on the client.");
+                            continue;
+                        }
                     }
 
                     if (PredictedFromEntity.HasComponent(ent))
@@ -739,6 +760,7 @@ namespace Unity.Netcode
 
                 int snapshotOffset;
                 int snapshotSize = typeData.SnapshotSize;
+                int snapshotHistorySize = typeData.SnapshotHistorySize;
                 byte* baselineData = (byte*)UnsafeUtility.Malloc(snapshotSize, 16, Allocator.Temp);
                 UnsafeUtility.MemClear(baselineData, snapshotSize);
                 Entity gent;
@@ -761,17 +783,17 @@ namespace Unity.Netcode
                     GhostFromEntity[gent] = existingGhostEnt;
 
                     snapshotDataBuffer = SnapshotDataBufferFromEntity[gent];
-                    snapshotDataBuffer.ResizeUninitialized(snapshotSize * GhostSystemConstants.SnapshotHistorySize);
-                    UnsafeUtility.MemClear(snapshotDataBuffer.GetUnsafePtr(), snapshotSize * GhostSystemConstants.SnapshotHistorySize);
-                    SnapshotDataFromEntity[gent] = new SnapshotData{SnapshotSize = snapshotSize, LatestIndex = 0};
+                    snapshotDataBuffer.ResizeUninitialized(snapshotSize * snapshotHistorySize);
+                    UnsafeUtility.MemClear(snapshotDataBuffer.GetUnsafePtr(), snapshotSize * snapshotHistorySize);
+                    SnapshotDataFromEntity[gent] = new SnapshotData{SnapshotSize = snapshotSize, SnapshotHistorySize = snapshotHistorySize, LatestIndex = 0};
                 }
                 if (existingGhost && SnapshotDataBufferFromEntity.HasBuffer(gent) && GhostFromEntity[gent].ghostType == data.TargetArch)
                 {
                     snapshotDataBuffer = SnapshotDataBufferFromEntity[gent];
-                    CheckSnapshotBufferSizeIsCorrect(snapshotDataBuffer, snapshotSize);
+                    CheckSnapshotBufferSizeIsCorrect(snapshotDataBuffer, snapshotSize, snapshotHistorySize);
                     snapshotData = (byte*)snapshotDataBuffer.GetUnsafePtr();
                     snapshotDataComponent = SnapshotDataFromEntity[gent];
-                    snapshotDataComponent.LatestIndex = (byte)((snapshotDataComponent.LatestIndex + 1) % GhostSystemConstants.SnapshotHistorySize);
+                    snapshotDataComponent.LatestIndex = (byte)((snapshotDataComponent.LatestIndex + 1) % snapshotHistorySize);
                     SnapshotDataFromEntity[gent] = snapshotDataComponent;
                     // If this is a prespawned ghost with no baseline tick set use the prespawn baseline
                     if (!data.BaselineTick.IsValid && PrespawnHelper.IsPrespawnGhostId(GhostFromEntity[gent].ghostId))
@@ -902,8 +924,8 @@ namespace Unity.Netcode
                             throw new InvalidOperationException($"SnapshotDynamicDataBuffer buffer not found for GID:{ghostId} (GhostType:{GetGhostTypePrefabName(data)})!");
 
                         //Fit the snapshot buffer to accomodate the new size. Add some room for growth (20%)
-                        var slotCapacity = SnapshotDynamicBuffersHelper.GetDynamicDataCapacity(SnapshotDynamicBuffersHelper.GetHeaderSize(), buf.Length);
-                        var newCapacity = SnapshotDynamicBuffersHelper.CalculateBufferCapacity(dynamicDataSize, out var newSlotCapacity);
+                        var slotCapacity = SnapshotDynamicBuffersHelper.GetDynamicDataCapacity(SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize), buf.Length, snapshotHistorySize);
+                        var newCapacity = SnapshotDynamicBuffersHelper.CalculateBufferCapacity(dynamicDataSize, out var newSlotCapacity, snapshotHistorySize);
                         if (buf.Length < newCapacity)
                         {
                             //Perf: Is already copying over the contents to the new re-allocated buffer. It would be nice to avoid that
@@ -911,10 +933,10 @@ namespace Unity.Netcode
                             //Move buffer content around (because the slot size is changed)
                             if (slotCapacity > 0)
                             {
-                                var bufferPtr = (byte*)buf.GetUnsafePtr() + SnapshotDynamicBuffersHelper.GetHeaderSize();
-                                var sourcePtr = bufferPtr + GhostSystemConstants.SnapshotHistorySize*slotCapacity;
-                                var destPtr = bufferPtr + GhostSystemConstants.SnapshotHistorySize*newSlotCapacity;
-                                for (int i=0;i<GhostSystemConstants.SnapshotHistorySize;++i)
+                                var bufferPtr = (byte*)buf.GetUnsafePtr() + SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize);
+                                var sourcePtr = bufferPtr + snapshotHistorySize*slotCapacity;
+                                var destPtr = bufferPtr + snapshotHistorySize*newSlotCapacity;
+                                for (int i=0;i<snapshotHistorySize;++i)
                                 {
                                     destPtr -= newSlotCapacity;
                                     sourcePtr -= slotCapacity;
@@ -927,10 +949,10 @@ namespace Unity.Netcode
                         var bufPtr = (byte*)buf.GetUnsafePtr();
                         ((uint*)bufPtr)[snapshotDataComponent.LatestIndex] = dynamicDataSize;
                         //Retrive dynamic data ptrs
-                        snapshotDynamicDataPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr(bufPtr,snapshotDataComponent.LatestIndex, buf.Length);
+                        snapshotDynamicDataPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr(bufPtr,snapshotDataComponent.LatestIndex, buf.Length, snapshotHistorySize);
                         snapshotDynamicDataCapacity = slotCapacity;
                         if (baselineDynamicDataIndex != -1)
-                            baselineDynamicDataPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr(bufPtr, baselineDynamicDataIndex, buf.Length);
+                            baselineDynamicDataPtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr(bufPtr, baselineDynamicDataIndex, buf.Length, snapshotHistorySize);
                     }
                 }
                 else
@@ -944,7 +966,7 @@ namespace Unity.Netcode
                              LogDeserializeFailure(LogType.Error, ($"Received a ghost (GID:{ghostId}, {gent.ToFixedString()}) with an invalid ghost type ({GetGhostTypePrefabName(data)}, expected {GhostFromEntity[gent].ghostType})."));
                         else if (isPrespawn)
                             LogDeserializeFailure(LogType.Error, ($"Found a prespawn ghost (GID:{ghostId}, {gent.ToFixedString()}, GhostType:{GetGhostTypePrefabName(data)}) that has no entity connected to it. This can happen if you unload a scene or destroy the ghost entity on the client."));
-                        else
+                        else if (!AllowGhostDeletionForType((int)data.TargetArch))
                             LogDeserializeFailure(LogType.Error, $"Found a ghost (GID:{ghostId}, {gent.ToFixedString()}, GhostType:{GetGhostTypePrefabName(data)}) in the ghost map which does not have an entity connected to it (or an invalid entity). This can happen if you delete ghost entities on the client.");
                     }
                     int prespawnSceneIndex = -1;
@@ -993,8 +1015,21 @@ namespace Unity.Netcode
                         }
                         if(!isPrespawn || data.BaselineTick.IsValid)
                         {
-                            LogDeserializeFailure(LogType.Error, (FixedString512Bytes) $"Received baseline for a ghost we do not have; GID:{ghostId} (GhostType:{GetGhostTypePrefabName(data)}), BaselineTick:{data.BaselineTick.ToFixedString()}, existingGhost:{existingGhost}, serverTick:{serverTick.ToFixedString()}!");
-                            return false;
+                            if (AllowGhostDeletionForType((int)data.TargetArch) && GhostSystemConstants.SnapshotHasCompressedGhostSize)
+                            {
+                                while (ghostDataSizeInBits > 32)
+                                {
+                                    dataStream.ReadRawBits(32);
+                                    ghostDataSizeInBits -= 32;
+                                }
+                                dataStream.ReadRawBits((int)ghostDataSizeInBits);
+                                return true;
+                            }
+                            else
+                            {
+                                LogDeserializeFailure(LogType.Error, (FixedString512Bytes) $"Received baseline for a ghost we do not have; GID:{ghostId} (GhostType:{GetGhostTypePrefabName(data)}), BaselineTick:{data.BaselineTick.ToFixedString()}, existingGhost:{existingGhost}, serverTick:{serverTick.ToFixedString()}!");
+                                return false;
+                            }
                         }
                         LogDeserializeFailure(LogType.Warning, (FixedString512Bytes) $"Unknown baseline mismatch error for GID:{ghostId} (GhostType:{GetGhostTypePrefabName(data)}), BaselineTick:{data.BaselineTick.ToFixedString()}, existingGhost:{existingGhost}, serverTick:{serverTick.ToFixedString()}!");
                         return false;
@@ -1038,7 +1073,7 @@ namespace Unity.Netcode
                     snapshotDataBuffer.ResizeUninitialized(snapshotDataBufferOffset + snapshotSize + (int)dynamicDataSize);
                     snapshotData = (byte*)snapshotDataBuffer.GetUnsafePtr() + snapshotDataBufferOffset;
                     UnsafeUtility.MemClear(snapshotData, snapshotSize + dynamicDataSize);
-                    snapshotDataComponent = new SnapshotData{SnapshotSize = snapshotSize, LatestIndex = 0};
+                    snapshotDataComponent = new SnapshotData{SnapshotSize = snapshotSize, SnapshotHistorySize = snapshotHistorySize, LatestIndex = 0};
                     //dynamic content temporary data start after the snapshot for new ghosts
                     if (typeData.NumBuffers > 0)
                     {
@@ -1308,6 +1343,18 @@ namespace Unity.Netcode
                 return true;
             }
 
+            /// <summary>
+            /// Allow a client side ghost deletion if the timeout has been set to non-zero and the ghost type
+            /// of the ghost has been destroyed (like if the containing subscene was unloaded).
+            /// </summary>
+            bool AllowGhostDeletionForType(int ghostType)
+            {
+                if (!AllowClientGhostDeletion) return false;
+                var collection = GhostCollectionFromEntity[GhostCollectionSingleton];
+                return ghostType >= 0 && ghostType < collection.Length &&
+                    collection[ghostType].GhostPrefab == Entity.Null;
+            }
+
             private FixedString128Bytes GetGhostTypePrefabName(in DeserializeData data)
             {
                 var ghostCollection = GhostCollectionFromEntity[GhostCollectionSingleton];
@@ -1399,10 +1446,10 @@ namespace Unity.Netcode
             }
 
             [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
-            static void CheckSnapshotBufferSizeIsCorrect(DynamicBuffer<SnapshotDataBuffer> snapshotDataBuffer, int snapshotSize)
+            static void CheckSnapshotBufferSizeIsCorrect(DynamicBuffer<SnapshotDataBuffer> snapshotDataBuffer, int snapshotSize, int snapshotHistorySize)
             {
-                if (snapshotDataBuffer.Length != snapshotSize * GhostSystemConstants.SnapshotHistorySize)
-                    throw new InvalidOperationException($"Invalid snapshot buffer size: snapshotDataBuffer.Length({snapshotDataBuffer.Length}) must == snapshotSize({snapshotSize}) * GhostSystemConstants.SnapshotHistorySize({GhostSystemConstants.SnapshotHistorySize})!");
+                if (snapshotDataBuffer.Length != snapshotSize * snapshotHistorySize)
+                    throw new InvalidOperationException($"Invalid snapshot buffer size: snapshotDataBuffer.Length({snapshotDataBuffer.Length}) must == snapshotSize({snapshotSize}) * snapshotHistorySize({snapshotHistorySize})!");
             }
 
             [Conditional("ENABLE_UNITY_COLLECTIONS_CHECKS")]
@@ -1518,6 +1565,8 @@ namespace Unity.Netcode
                 PredictedFromEntity = m_PredictedFromEntity,
                 GhostFromEntity = m_GhostFromEntity,
                 IsThinClient = state.WorldUnmanaged.IsThinClient() ? (byte)1u : (byte)0u,
+                CurrentTime = state.WorldUnmanaged.Time.ElapsedTime,
+                AllowClientGhostDeletion = m_AllowClientGhostDeletion,
                 CommandBuffer = commandBuffer,
                 GhostSpawnEntity = SystemAPI.GetSingletonEntity<GhostSpawnQueue>(),
                 GhostCompletionCount = m_GhostCompletionCount,

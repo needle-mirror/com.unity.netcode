@@ -14,15 +14,14 @@
     --open-window-icon: url("../../../../EditorIcons/Tracing/WindowInstance.png");
     --slider-dragger-icon: url("../../../../EditorIcons/Tracing/slider-dragger.svg");
     --tick-background: url("../../../../EditorIcons/Tracing/tick-background.svg");
-    --toolbar-record-icon: url("../../../../EditorIcons/Tracing/record.svg");
-    --toolbar-record-off-icon: url("../../../../EditorIcons/Tracing/record-off.svg");
-    --toolbar-go-to-start-icon: url("../../../../EditorIcons/Tracing/toolbar-go-to-start.svg");
+    --toolbar-record-icon: resource("Record On");
+    --toolbar-record-off-icon: resource("Record Off");
+    --toolbar-go-to-start-icon: resource("Animation.PrevKey");
     --toolbar-step-back-icon: url("../../../../EditorIcons/Tracing/toolbar-step-back.svg");
-    --toolbar-play-icon: url("../../../../EditorIcons/Tracing/toolbar-play.svg");
-    --toolbar-pause-icon: url("../../../../EditorIcons/Tracing/toolbar-pause.svg");
+    --toolbar-play-icon: resource("PlayButton");
+    --toolbar-pause-icon: resource("PauseButton");
     --toolbar-step-forward-icon: url("../../../../EditorIcons/Tracing/toolbar-step-forward.svg");
-    --toolbar-go-to-end-icon: url("../../../../EditorIcons/Tracing/toolbar-go-to-end.svg");
-    --toolbar-pin-icon: url("../../../../EditorIcons/Tracing/toolbar-pin.svg");
+    --toolbar-go-to-end-icon: resource("Animation.NextKey");
     --toolbar-puzzle-piece-icon: url("../../../../EditorIcons/Tracing/puzzle-piece.svg");
     --toolbar-eye-icon: url("../../../../EditorIcons/Tracing/eye.svg");
     --toolbar-eye-strike-icon: url("../../../../EditorIcons/Tracing/eye-strike.svg");
@@ -33,22 +32,27 @@
     --timeline-frame-bg: url("../../../../EditorIcons/Tracing/frame_bg.svg");
     --timeline-tick-bg: url("../../../../EditorIcons/Tracing/tick_bg.svg");
     --info-message-icon: url("../../../../EditorIcons/Tracing/info-message@2x.png");
+    --timeline-snapshot-marker-icon: url("../../../../EditorIcons/Tracing/Keyframe.png");
+    --timeline-snapshot-marker-icon-selected: url("../../../../EditorIcons/Tracing/KeyframeSelected.png");
 
     --selected-tick: #7BAEFA;
     --border-color-darkerst: #232323;
 
-    --tick-marker: #DC143C;
-    --tick-marker-inactive: #B9465D;
-    --label-on-partial: #090909;
+    --tick-marker: #B10C0C;
+    --tick-marker-inactive: rgba(177, 12, 12, 0.4);
     --timeline-replay-indicator-color: #333333;
+    --timeline-ruler-line-color: #6E6E6E;
+    --timeline-band-tag-background: #B6B6B6;
+    --timeline-band-tag-text: #3A3A3A;
+    --timeline-gutter-label-color: #4D4D4D;
 
-    --scarlet: #DC143C;
-    --server-diff: var(--unity-colors-app_toolbar_button-border_accent);
-    --value-change-background: var(--unity-colors-app_toolbar_button-background-pressed);
+    --scarlet: #B10C0C;
+    --server-diff: var(--unity-colors-label-text);
+    --value-change-background: #ABABAB;
     --label-on-red: #F5F5F5;
     --label-on-tick: #090909;
     /* Text on the scarlet diff fill; per-theme for contrast (white reads on the dark light-theme red). */
     --diff-highlight-text: #F5F5F5;
     --diff-tag-deselected: #595959;
-    --diff-icon-tint: #FF1A4E;
+    --diff-icon-tint: #B10C0C;
 }

@@ -34,6 +34,8 @@ namespace Unity.Netcode
 
         // Client data
         internal NativeParallelHashMap<int, Entity> ClientGhostEntityMap;
+        /// <summary>Placeholders despawned before their promotion, mapped to the promoted entity, so the parked despawn never resolves through the <see cref="SpawnedGhost"/> key that every incarnation of a prespawn shares.</summary>
+        internal NativeHashMap<Entity, Entity> ClientPlaceholderToPromotedMap;
 
         internal void AddClientNonSpawnedGhosts(NativeArray<NonSpawnedGhostMapping> ghosts, NetDebug netDebug)
         {
@@ -61,14 +63,10 @@ namespace Unity.Netcode
                     ClientGhostEntityMap[ghost.ghostId] = ent;
                 }
 
-                if (!SpawnedGhostMapRW.TryAdd(ghost, ent))
-                {
-                    netDebug.LogError($"Ghost ID {ghost.ghostId} has already been added to the spawned ghost map");
-                    SpawnedGhostMapRW[ghost] = ent;
-                }
+                SpawnedGhostMapRW[ghost] = ent;
             }
         }
-        internal void UpdateClientSpawnedGhosts(NativeArray<SpawnedGhostMapping> ghosts, NetDebug netDebug)
+        internal void UpdateClientSpawnedGhosts(NativeArray<SpawnedGhostMapping> ghosts)
         {
             for (int i = 0; i < ghosts.Length; ++i)
             {
@@ -79,14 +77,10 @@ namespace Unity.Netcode
                 // If a ghost id previously used for an interpolated ghost is not used for a predicted ghost
                 // a different ghost might be in the ghost map
                 if (ClientGhostEntityMap.TryGetValue(ghost.ghostId, out var existing) && existing == prevEnt)
-                {
-                    ClientGhostEntityMap[ghost.ghostId] =  ent;
-                }
-                if (!SpawnedGhostMapRW.TryAdd(ghost, ent))
-                {
-                    netDebug.LogError($"Ghost ID {ghost.ghostId} has already been added to the spawned ghost map");
-                    SpawnedGhostMapRW[ghost] = ent;
-                }
+                    ClientGhostEntityMap[ghost.ghostId] = ent;
+                else
+                    ClientPlaceholderToPromotedMap.Add(prevEnt, ent);
+                SpawnedGhostMapRW[ghost] = ent;
             }
         }
     }

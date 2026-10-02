@@ -4,14 +4,14 @@ namespace Unity.Netcode.Tests
     {
         public int testValue = 0;
 
-        [Remote(Directionality.ServerToClient)]
-        public void ServerRemote(int arg)
+        [RPC(SendDirection.ServerToClient)]
+        public void ServerRPC(int arg)
         {
             testValue = arg;
         }
 
-        [Remote(Directionality.ClientToServer)]
-        public void ClientRemote(int arg)
+        [RPC(SendDirection.ClientToServer)]
+        public void ClientRPC(int arg)
         {
             testValue = arg;
         }

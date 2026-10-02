@@ -126,8 +126,13 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
         static Toggle Arrow(VisualElement container) =>
             container.Q<Toggle>(className: TickInspectorUssClasses.MispredictionTableSummaryArrow);
 
-        static bool IsDiffHighlighted(Label label) =>
-            label.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldDiff);
+        static bool IsChangeHighlighted(Label label) =>
+            label.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges);
+
+        static bool IsUnderlined(Label label, bool isClient) =>
+            label.ClassListContains(isClient
+                ? TickInspectorUssClasses.MispredictionTableFieldDiff
+                : TickInspectorUssClasses.MispredictionTableFieldServerDiff);
 
         [Test]
         public void ChangedField_IsHighlightedAlone()
@@ -141,20 +146,24 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            // X is a single-scalar field: when its only leaf changes, the diff class moves to the row (not the token).
+            // X is a single-scalar field: when its only leaf changes, the highlight moves to the row (not the token).
             var afterClient = table.Q<VisualElement>("after-client-fields");
             Assert.That(Lines(afterClient), Has.Count.EqualTo(2));
-            Assert.That(LineHasDiffClass(afterClient, 0, isClient: true), Is.True, "X changed, row must be flagged");
-            Assert.That(LineHasDiffClass(afterClient, 1, isClient: true), Is.False, "Y unchanged, must not be flagged");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True, "X changed, row must be flagged");
+            Assert.That(LineHasChangeClass(afterClient, 1), Is.False, "Y unchanged, must not be flagged");
 
-            // The before row matched on both sides, so nothing is highlighted.
+            // The server side never changed, and the before row is the baseline: neither is highlighted.
+            Assert.That(LineHasChangeClass(table.Q<VisualElement>("after-server-fields"), 0), Is.False,
+                "the server value never moved");
             foreach (var label in Fields(table.Q<VisualElement>("before-client-fields")))
-                Assert.That(IsDiffHighlighted(label), Is.False);
+                Assert.That(IsChangeHighlighted(label), Is.False);
         }
 
         [Test]
-        public void VectorField_HighlightsOnlyTheChangedScalar()
+        public void DivergingValue_IsUnderlinedPerToken_OnBothSides()
         {
+            // Only z diverges: each side underlines its own z token in its own color, independent of
+            // the gray value-change highlight.
             var detail = new MispredictionDetail
             {
                 ComponentType = typeof(VecComp),
@@ -164,20 +173,23 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            var afterClient = Fields(table.Q<VisualElement>("after-client-fields"));
-            Assert.That(afterClient, Has.Count.EqualTo(3), "float3 renders as three scalar tokens");
-            Assert.That(IsDiffHighlighted(afterClient[0]), Is.False, "x unchanged");
-            Assert.That(IsDiffHighlighted(afterClient[1]), Is.False, "y unchanged");
-            Assert.That(IsDiffHighlighted(afterClient[2]), Is.True, "only z changed");
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            var afterServer = table.Q<VisualElement>("after-server-fields");
+            var clientTokens = Fields(afterClient);
+            var serverTokens = Fields(afterServer);
+            Assert.That(IsUnderlined(clientTokens[2], isClient: true), Is.True, "the diverging client value is underlined");
+            Assert.That(IsUnderlined(serverTokens[2], isClient: false), Is.True, "the diverging server value is underlined");
+            Assert.That(IsUnderlined(clientTokens[0], isClient: true), Is.False, "x agrees");
+            Assert.That(IsUnderlined(serverTokens[2], isClient: true), Is.False, "each side uses its own color");
         }
 
         // The row above this table stops counting a component as diffing once its recorded amount falls
         // within the view's fuzzy threshold, so the leaves under it have to go quiet at the same point —
-        // otherwise an unhighlighted row expands into a red field.
+        // otherwise an unhighlighted row expands into a field blaming the server.
         [TestCase(0f, true)]
         [TestCase(0.25f, true)]
         [TestCase(1f, false)]
-        public void FuzzyThreshold_SilencesLeavesWithinIt(float threshold, bool expectHighlight)
+        public void FuzzyThreshold_SilencesTheDivergenceTooltipWithinIt(float threshold, bool expectDivergence)
         {
             var detail = new MispredictionDetail
             {
@@ -190,9 +202,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var afterClient = Fields(table.Q<VisualElement>("after-client-fields"));
-            Assert.That(IsDiffHighlighted(afterClient[2]), Is.EqualTo(expectHighlight),
-                "z moved by 0.5, so it counts as a diff only while the threshold is below that");
-            Assert.That(IsDiffHighlighted(afterClient[0]), Is.False, "x never moved");
+            Assert.That(afterClient[2].tooltip.Contains("Diff value from client to server:"), Is.EqualTo(expectDivergence),
+                "z diverges by 0.5, so it counts as a diff only while the threshold is below that");
+            Assert.That(IsUnderlined(afterClient[2], isClient: true), Is.EqualTo(expectDivergence),
+                "the divergence underline is gated by the same threshold");
+            Assert.That(IsChangeHighlighted(afterClient[2]), Is.True,
+                "z moved during the system, which the threshold does not silence");
         }
 
         [Test]
@@ -212,15 +227,15 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             Assert.That(Summary(afterClient).text, Is.EqualTo("2 values, 1 changed"));
             Assert.That(LineText(afterClient, 1), Is.EqualTo("A (3)"));
             Assert.That(LineText(afterClient, 2), Is.EqualTo("B (9)"));
-            Assert.That(LineHasDiffClass(afterClient, 1, isClient: true), Is.False, "A unchanged");
-            Assert.That(LineHasDiffClass(afterClient, 2, isClient: true), Is.True, "only B changed");
+            Assert.That(LineHasChangeClass(afterClient, 1), Is.False, "A unchanged");
+            Assert.That(LineHasChangeClass(afterClient, 2), Is.True, "only B changed");
         }
 
         [Test]
-        public void MissingServer_ShowsNoData_AndLeavesThePresentSideUnhighlighted()
+        public void MissingServer_ShowsNoData_AndHighlightsOnlyTheClientChanges()
         {
-            // The absent side reads "No data"; the present side is not flooded red. With one side gone there
-            // is nothing to compare, so no field can be blamed. Flooding it was rejected on trunk.
+            // The absent side reads "No data"; with one side gone there is nothing to compare, so the
+            // present side carries only its own before/after changes.
             var detail = new MispredictionDetail
             {
                 ComponentType = typeof(Vec),
@@ -230,9 +245,13 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            Assert.That(table.Q<VisualElement>("after-server-fields").Q<Label>(className: TickInspectorUssClasses.MispredictionTableNoData), Is.Not.Null);
-            foreach (var label in Fields(table.Q<VisualElement>("after-client-fields")))
-                Assert.That(IsDiffHighlighted(label), Is.False, "a one-sided row must not be reddened");
+            var noData = table.Q<VisualElement>("after-server-fields").Q<Label>(className: TickInspectorUssClasses.MispredictionTableNoData);
+            Assert.That(noData, Is.Not.Null);
+            Assert.That(IsChangeHighlighted(noData), Is.False, "no data on the server before and after — nothing changed");
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True, "X moved 1 -> 9 during the system");
+            foreach (var label in Fields(table.Q<VisualElement>("before-client-fields")))
+                Assert.That(IsChangeHighlighted(label), Is.False, "the before row is the baseline");
         }
 
         [Test]
@@ -250,15 +269,34 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            var afterClient = Fields(table.Q<VisualElement>("after-client-fields"));
-            Assert.That(afterClient, Has.Count.EqualTo(2));
-            foreach (var label in afterClient)
-                Assert.That(label.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.True,
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            Assert.That(Lines(afterClient), Has.Count.EqualTo(2));
+            for (var i = 0; i < 2; i++)
+                Assert.That(LineHasChangeClass(afterClient, i), Is.True,
                     "the component appeared this system, so its fields are the change");
 
-            foreach (var label in Fields(table.Q<VisualElement>("after-server-fields")))
-                Assert.That(label.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.False,
-                    "the server had it all along");
+            var afterServer = table.Q<VisualElement>("after-server-fields");
+            for (var i = 0; i < 2; i++)
+                Assert.That(LineHasChangeClass(afterServer, i), Is.False, "the server had it all along");
+        }
+
+        [Test]
+        public void ComponentRemovedDuringTheSystem_HighlightsNoData_OnTheAfterRowOnly()
+        {
+            var detail = new MispredictionDetail
+            {
+                ComponentType = typeof(Vec),
+                ClientBefore = new Vec { X = 1, Y = 2 }, ServerBefore = new Vec { X = 1, Y = 2 },
+                ClientAfter = null, ServerAfter = new Vec { X = 1, Y = 2 },
+            };
+
+            var table = Make(detail);
+
+            var afterNoData = table.Q<VisualElement>("after-client-fields").Q<Label>(className: TickInspectorUssClasses.MispredictionTableNoData);
+            Assert.That(afterNoData, Is.Not.Null);
+            Assert.That(IsChangeHighlighted(afterNoData), Is.True, "the client lost the component during the system");
+            Assert.That(table.Q<VisualElement>("before-client-fields").Q<Label>(className: TickInspectorUssClasses.MispredictionTableNoData),
+                Is.Null, "the before row still had data");
         }
 
         [Test]
@@ -277,8 +315,8 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var serverLabel = table.Q<VisualElement>("after-server-fields").Q<Label>(className: TickInspectorUssClasses.MispredictionTableField);
             Assert.That(clientLabel.text, Is.EqualTo("Present"));
             Assert.That(serverLabel.text, Is.EqualTo("Not present"));
-            Assert.That(IsDiffHighlighted(clientLabel), Is.True);
-            Assert.That(serverLabel.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldServerDiff), Is.True);
+            Assert.That(IsChangeHighlighted(clientLabel), Is.False, "present on the client before and after");
+            Assert.That(IsChangeHighlighted(serverLabel), Is.True, "the server lost the tag during the system");
         }
 
         [Test]
@@ -295,15 +333,15 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
                 ClientAfter = client, ServerAfter = server,
             });
 
-            var afterClient = table.Q<VisualElement>("after-client-fields");
-            var truncated = afterClient.Query<Label>().ToList().Find(l => l.text == "{...}");
+            var afterServer = table.Q<VisualElement>("after-server-fields");
+            var truncated = afterServer.Query<Label>().ToList().Find(l => l.text == "{...}");
 
             Assert.That(truncated, Is.Not.Null, "the deepest value the tree stopped at stands in as {...}");
             Assert.That(truncated.tooltip, Does.Contain($"more than {ComponentFieldTree.MaxDepth} levels deep"),
                 "and the tooltip says why it is not expanded");
-            // A single-leaf row carries the highlight on its wrapper so the underline stops at the value.
-            Assert.That(truncated.parent.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldDiff),
-                Is.True, "it still diverges, so it is still highlighted");
+            // A single-leaf row carries the highlight on its wrapper so it hugs the value.
+            Assert.That(truncated.parent.ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges),
+                Is.True, "it changed during the system, so it is still highlighted");
         }
 
         [Test]
@@ -323,11 +361,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var afterClient = table.Q<VisualElement>("after-client-fields");
             var tokens = Fields(afterClient);
             Assert.That(tokens, Has.Count.EqualTo(1), "an entity reference reads as one token");
-            // The reference is the field's only leaf, so the diff class sits on the row rather than the token.
-            Assert.That(LineHasDiffClass(afterClient, 0, isClient: true), Is.True,
+            Assert.That(tokens[0].tooltip, Is.Not.Null.And.Not.Empty,
                 "a client relying on an entity reference the server does not share is a real misprediction");
-            Assert.That(tokens[0].ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.False,
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.False,
                 "the client's reference is the same before and after");
+            Assert.That(LineHasChangeClass(table.Q<VisualElement>("after-server-fields"), 0), Is.True,
+                "the server's reference moved during the system");
         }
 
         [Test]
@@ -347,13 +386,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            var afterClient = Fields(table.Q<VisualElement>("after-client-fields"));
-            Assert.That(afterClient[0].ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.True);
-            Assert.That(afterClient[0].tooltip, Does.Contain("Value changed before to after:"),
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True);
+            Assert.That(Fields(afterClient)[0].tooltip, Does.Contain("Value changed from before to after:"),
                 "an entity reference has no numeric delta, so the tooltip names both values");
 
-            var afterServer = Fields(table.Q<VisualElement>("after-server-fields"));
-            Assert.That(afterServer[0].ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.False,
+            Assert.That(LineHasChangeClass(table.Q<VisualElement>("after-server-fields"), 0), Is.False,
                 "the server's reference never moved");
         }
 
@@ -524,18 +562,22 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             // A math vector keeps the conventional bare tuple.
             Assert.That(LineText(afterClient, 4), Is.EqualTo("Pos (1, 2, 3)"));
 
-            // Only the one diverging leaf is flagged, across all those neighbouring types. Its row changed
-            var flagged = afterClient.Query<Label>(className: TickInspectorUssClasses.MispredictionTableFieldDiff).ToList();
+            // Only the server side changed during the system, so only its cell carries highlights: the
+            // collapsed Inner summary plus the one changed leaf's row.
+            var afterServer = table.Q<VisualElement>("after-server-fields");
+            var flagged = afterServer.Query<Label>(className: TickInspectorUssClasses.MispredictionTableFieldValueChanges).ToList();
             Assert.That(flagged.ConvertAll(l => l.text), Is.EquivalentTo(new[] { "3 values, 1 changed" }));
 
-            var lines = Lines(afterClient);
-            Assert.That(lines[2].Q<VisualElement>(className: TickInspectorUssClasses.MispredictionTableFieldDiff),
-                Is.Not.Null, "the Value row diverged, so it is highlighted");
+            var serverLines = Lines(afterServer);
+            Assert.That(serverLines[2].Q<VisualElement>(className: TickInspectorUssClasses.MispredictionTableFieldValueChanges),
+                Is.Not.Null, "the Value row changed, so it is highlighted");
             foreach (var index in new[] { 1, 3, 4 })
             {
-                Assert.That(lines[index].Q<VisualElement>(className: TickInspectorUssClasses.MispredictionTableFieldDiff),
-                    Is.Null, $"line {index} matches on both sides");
+                Assert.That(serverLines[index].Q<VisualElement>(className: TickInspectorUssClasses.MispredictionTableFieldValueChanges),
+                    Is.Null, $"line {index} did not change");
             }
+            Assert.That(afterClient.Query<Label>(className: TickInspectorUssClasses.MispredictionTableFieldValueChanges).ToList(),
+                Is.Empty, "nothing changed on the client side");
 
             // The bool, enum and entity all coexist: rendered, and none of them a false positive.
             Assert.That(Fields(afterClient).ConvertAll(f => f.text),
@@ -590,6 +632,15 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             Assert.That(EntryLines(afterClient)[1], Is.EqualTo("[1] 2 values, 1 changed"));
             Assert.That(EntryLines(afterClient)[2], Does.Contain("No entry"), "the client is one entry short");
             Assert.That(EntryLines(afterServer)[2], Is.EqualTo("[2] 2 values, 2 changed"));
+
+            // The server's entry [2] only exists after the system, but the before cells still get its row
+            // so the client and server columns stay aligned.
+            table.SetExpanded(typeof(ListComp), "Lookup", expanded: true);
+            var beforeClient = table.Q<VisualElement>("before-client-fields");
+            Assert.That(EntryLines(beforeClient), Has.Count.EqualTo(3));
+            Assert.That(EntryLines(table.Q<VisualElement>("before-server-fields")), Has.Count.EqualTo(3));
+            Assert.That(AbsentLabel(beforeClient).tooltip, Does.Contain("Lines up with an entry the other side has"),
+                "neither the client nor the server's before value has the entry, so no system added it here");
         }
 
         [Test]
@@ -617,10 +668,63 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             simulate.Click(summaries[2]);
             simulate.FrameUpdate();
 
-            var marked = afterClient.Query<Label>(className: TickInspectorUssClasses.MispredictionTableFieldValueChanges).ToList();
-            Assert.That(marked.ConvertAll(l => l.text), Is.EquivalentTo(new[] { "1", "2" }),
-                "entry [1] is new as of this tick; entry [0] was already there, unchanged");
+            Assert.That(IsChangeHighlighted(summaries[0]), Is.True, "the list gained an entry this tick");
+            Assert.That(IsChangeHighlighted(summaries[1]), Is.False, "entry [0] was already there, unchanged");
+            Assert.That(IsChangeHighlighted(summaries[2]), Is.True, "entry [1] is new as of this tick");
         }
+
+        [Test]
+        public void FixedList_ThatShrinksDuringTheSystem_MarksTheRemovedEntry()
+        {
+            // Both sides drop entry [1] during the system, so the sides never diverge — the removed
+            // entry only exists in the value-change comparison, which still owes it a highlighted row.
+            var before = MakeList((0, 1f), (1, 2f));
+            var after = MakeList((0, 1f));
+            var detail = new MispredictionDetail
+            {
+                ComponentType = typeof(ListComp),
+                ClientBefore = before, ServerBefore = before,
+                ClientAfter = after, ServerAfter = after,
+            };
+
+            var table = Make(detail);
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            simulate.Click(Summary(afterClient));
+            simulate.FrameUpdate();
+
+            Assert.That(EntryLines(afterClient), Has.Count.EqualTo(2), "the removed entry still gets a row");
+            var absent = AbsentLabel(afterClient);
+            Assert.That(IsChangeHighlighted(absent), Is.True, "the entry was removed this system");
+            Assert.That(absent.tooltip, Does.Contain("The system removed this entry"),
+                "neither side has the entry any more, so the cross-side wording would lie");
+            Assert.That(AbsentLabel(table.Q<VisualElement>("before-client-fields")), Is.Null,
+                "the before row still had the data");
+        }
+
+        [Test]
+        public void FixedList_ThatShrinksOnOneSideOnly_HighlightsItsAbsentEntry()
+        {
+            var before = MakeList((0, 1f), (1, 2f));
+            var detail = new MispredictionDetail
+            {
+                ComponentType = typeof(ListComp),
+                ClientBefore = before, ServerBefore = before,
+                ClientAfter = MakeList((0, 1f)), ServerAfter = before,
+            };
+
+            var table = Make(detail);
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+
+            var absent = AbsentLabel(afterClient);
+            Assert.That(absent, Is.Not.Null);
+            Assert.That(IsChangeHighlighted(absent), Is.True, "the client dropped the entry this system");
+            Assert.That(absent.tooltip, Does.Contain("The other side has an entry"));
+            Assert.That(AbsentLabel(table.Q<VisualElement>("after-server-fields")), Is.Null,
+                "the server kept both entries");
+        }
+
+        static Label AbsentLabel(VisualElement cell) =>
+            cell.Query<Label>().ToList().Find(l => l.text == "No entry");
 
         static System.Collections.Generic.List<Label> Summaries(VisualElement cell) =>
             cell.Query<Label>(className: TickInspectorUssClasses.MispredictionTableSummary).ToList();
@@ -683,22 +787,20 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             public bool Flag;
         }
 
-        static bool LineHasDiffClass(VisualElement cell, int lineIndex, bool isClient)
+        static bool LineHasChangeClass(VisualElement cell, int lineIndex)
         {
-            var diffClass = isClient
-                ? TickInspectorUssClasses.MispredictionTableFieldDiff
-                : TickInspectorUssClasses.MispredictionTableFieldServerDiff;
             // The row highlight sits on the content wrapper inside the line, not on the line itself: the
             // wrapper hugs the values so the tint ends at the last one instead of running to the cell edge.
+            var changeClass = TickInspectorUssClasses.MispredictionTableFieldValueChanges;
             var line = Lines(cell)[lineIndex];
-            return line.ClassListContains(diffClass) ||
-                (line.childCount > 0 && line[0].ClassListContains(diffClass));
+            return line.ClassListContains(changeClass) ||
+                (line.childCount > 0 && line[0].ClassListContains(changeClass));
         }
 
         [Test]
-        public void AllValuesChanged_DiffClassMovesToRow()
+        public void AllValuesChanged_HighlightMovesToRow()
         {
-            // All three components of V differ — the whole row should be highlighted, not individual tokens.
+            // All three components of V changed — the whole row should be highlighted, not individual tokens.
             var detail = new MispredictionDetail
             {
                 ComponentType = typeof(VecComp),
@@ -709,17 +811,17 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
             var afterClient = table.Q<VisualElement>("after-client-fields");
 
-            Assert.That(LineHasDiffClass(afterClient, 0, isClient: true), Is.True,
-                "row must carry the diff class when all leaves changed");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True,
+                "row must carry the highlight when all leaves changed");
             foreach (var token in Fields(afterClient))
-                Assert.That(IsDiffHighlighted(token), Is.False,
-                    "individual tokens must not carry the diff class when the row does");
+                Assert.That(IsChangeHighlighted(token), Is.False,
+                    "individual tokens must not carry the highlight when the row does");
         }
 
         [Test]
-        public void SomeValuesChanged_DiffClassStaysOnTokens()
+        public void SomeValuesChanged_HighlightStaysOnTokens()
         {
-            // Only z differs — the row must not get the class; only the z token does.
+            // Only z changed — the row must not get the class; only the z token does.
             var detail = new MispredictionDetail
             {
                 ComponentType = typeof(VecComp),
@@ -730,16 +832,17 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
             var afterClient = table.Q<VisualElement>("after-client-fields");
 
-            Assert.That(LineHasDiffClass(afterClient, 0, isClient: true), Is.False,
-                "row must not carry the diff class when only some leaves changed");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.False,
+                "row must not carry the highlight when only some leaves changed");
             var tokens = Fields(afterClient);
-            Assert.That(IsDiffHighlighted(tokens[2]), Is.True, "only the z token is highlighted");
-            Assert.That(IsDiffHighlighted(tokens[0]), Is.False);
-            Assert.That(IsDiffHighlighted(tokens[1]), Is.False);
+            Assert.That(tokens, Has.Count.EqualTo(3), "float3 renders as three scalar tokens");
+            Assert.That(IsChangeHighlighted(tokens[2]), Is.True, "only the z token is highlighted");
+            Assert.That(IsChangeHighlighted(tokens[0]), Is.False);
+            Assert.That(IsChangeHighlighted(tokens[1]), Is.False);
         }
 
         [Test]
-        public void SingleScalarChanged_DiffClassMovesToRow()
+        public void SingleScalarChanged_HighlightMovesToRow()
         {
             // A single scalar field — "all" leaves changed is trivially true.
             var detail = new MispredictionDetail
@@ -752,13 +855,13 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
             var afterClient = table.Q<VisualElement>("after-client-fields");
 
-            Assert.That(LineHasDiffClass(afterClient, 0, isClient: true), Is.True,
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True,
                 "single changed scalar — class must be on the row");
-            Assert.That(IsDiffHighlighted(Fields(afterClient)[0]), Is.False,
+            Assert.That(IsChangeHighlighted(Fields(afterClient)[0]), Is.False,
                 "and not on the token");
             // Y unchanged — neither row nor token highlighted.
-            Assert.That(LineHasDiffClass(afterClient, 1, isClient: true), Is.False);
-            Assert.That(IsDiffHighlighted(Fields(afterClient)[1]), Is.False);
+            Assert.That(LineHasChangeClass(afterClient, 1), Is.False);
+            Assert.That(IsChangeHighlighted(Fields(afterClient)[1]), Is.False);
         }
 
         [Test]
@@ -774,11 +877,11 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var changedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[2]; // z changed
-            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from server to client:"));
+            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from client to server:"));
         }
 
         [Test]
-        public void DiffTooltip_Int_ShowsServerClientDeltaAndTemporalDelta()
+        public void DiffTooltip_Int_ShowsServerClientDeltaAndValueChangeDelta()
         {
             // X differs client vs server; and X also changed between before and after on the client side.
             var detail = new MispredictionDetail
@@ -791,14 +894,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var changedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[0];
-            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from server to client: -8"),
+            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from client to server: -8"),
                 "server minus client");
-            Assert.That(changedLabel.tooltip, Does.Contain("Value changed before to after: +8"),
+            Assert.That(changedLabel.tooltip, Does.Contain("Value changed from before to after: +8"),
                 "client after minus client before");
         }
 
         [Test]
-        public void ValueChangedClass_AddedWhenTemporalDeltaExists_EvenWithNoServerClientDiff()
+        public void ValueChangedHighlight_AddedOnBothSides_EvenWithNoServerClientDiff()
         {
             // X changed on both sides identically (no server/client diff), Y did not change at all.
             var detail = new MispredictionDetail
@@ -810,19 +913,21 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var table = Make(detail);
 
-            var afterClient = Fields(table.Q<VisualElement>("after-client-fields"));
-            Assert.That(afterClient[0].ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.True,
-                "value-change class must be added even when client and server agree");
-            Assert.That(afterClient[1].ClassListContains(TickInspectorUssClasses.MispredictionTableFieldValueChanges), Is.False,
-                "value-change class must not be added when before and after are the same");
-            Assert.That(afterClient[0].tooltip, Does.Contain("Value changed before to after:"),
-                "temporal tooltip appears even without a server/client diff");
+            var afterClient = table.Q<VisualElement>("after-client-fields");
+            Assert.That(LineHasChangeClass(afterClient, 0), Is.True,
+                "the highlight must be added even when client and server agree");
+            Assert.That(LineHasChangeClass(table.Q<VisualElement>("after-server-fields"), 0), Is.True,
+                "both sides changed, so both after rows carry it");
+            Assert.That(LineHasChangeClass(afterClient, 1), Is.False,
+                "the highlight must not be added when before and after are the same");
+            Assert.That(Fields(afterClient)[0].tooltip, Does.Contain("Value changed from before to after:"),
+                "value-change tooltip appears even without a server/client diff");
         }
 
         [Test]
-        public void DiffTooltip_NoTemporalChange_OmitsSecondLine()
+        public void DiffTooltip_NoValueChange_OmitsSecondLine()
         {
-            // X differs client vs server, but the client value was already 9 before — no temporal change.
+            // X differs client vs server, but the client value was already 9 before — no value change.
             var detail = new MispredictionDetail
             {
                 ComponentType = typeof(Vec),
@@ -833,9 +938,9 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var changedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[0];
-            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from server to client: -8"));
-            Assert.That(changedLabel.tooltip, Does.Not.Contain("Value changed before to after:"),
-                "no temporal delta when before and after values are the same");
+            Assert.That(changedLabel.tooltip, Does.Contain("Diff value from client to server: -8"));
+            Assert.That(changedLabel.tooltip, Does.Not.Contain("Value changed from before to after:"),
+                "no value-change delta when before and after values are the same");
         }
 
         [Test]
@@ -851,7 +956,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var changedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[0];
-            Assert.That(changedLabel.tooltip, Does.Not.Contain("Diff value from server to client:"),
+            Assert.That(changedLabel.tooltip, Does.Not.Contain("Diff value from client to server:"),
                 "no numeric delta for a non-numeric type");
             Assert.That(changedLabel.tooltip, Is.Not.Null.And.Not.Empty,
                 "falls back to the generic diverging message");
@@ -870,7 +975,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             var table = Make(detail);
 
             var changedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[0];
-            Assert.That(changedLabel.tooltip, Does.Not.Contain("Diff value from server to client:"));
+            Assert.That(changedLabel.tooltip, Does.Not.Contain("Diff value from client to server:"));
             Assert.That(changedLabel.tooltip, Is.Not.Null.And.Not.Empty);
         }
 
@@ -888,7 +993,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             // Y did not change — its label must not carry any diff tooltip
             var unchangedLabel = Fields(table.Q<VisualElement>("after-client-fields"))[1];
-            Assert.That(IsDiffHighlighted(unchangedLabel), Is.False);
+            Assert.That(IsChangeHighlighted(unchangedLabel), Is.False);
             Assert.That(unchangedLabel.tooltip, Is.Null.Or.Empty,
                 "no tooltip on an unchanged field");
         }

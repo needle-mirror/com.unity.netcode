@@ -164,9 +164,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
                 case TickInspectorNodeType.Component:
                     TracingWindowUtility.OpenScriptInIde(node.ComponentType);
                     break;
-                case TickInspectorNodeType.Ghost:
-                    TracingWindowUtility.OpenGhostAuthoringScriptInIde(node.DisplayName);
-                    break;
                 default:
                     TracingWindowUtility.OpenScriptInIde(node.OwningSystemType);
                     break;
@@ -201,13 +198,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.TickInspector
 
             var isPlaying = EditorApplication.isPlaying;
 
-            // Open Script: system/component need a resolvable type; a ghost is resolved best-effort by name.
-            bool scriptEnabled = m_Node.NodeType switch
+            // Open Script: system/component need a resolvable type; a ghost has no single script to open.
+            var isGhost = m_Node.NodeType == TickInspectorNodeType.Ghost;
+            m_OpenScriptButton.EnableInClassList(TracingWindowUssClasses.Invisible, isGhost);
+            bool scriptEnabled = !isGhost && (m_Node.NodeType switch
             {
                 TickInspectorNodeType.Component => m_Node.ComponentType != null,
-                TickInspectorNodeType.Ghost => !string.IsNullOrEmpty(m_Node.DisplayName),
                 _ => m_Node.OwningSystemType != null,
-            };
+            });
             m_OpenScriptButton.SetEnabled(scriptEnabled);
 
             // System Inspector needs Play mode; component inspector and ghost selection work in Edit mode too.

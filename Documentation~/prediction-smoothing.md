@@ -34,3 +34,4 @@ are applied to all ghosts.
 
 * [Introduction to prediction](intro-to-prediction.md)
 * [Managing latency with prediction](prediction-n4e.md)
+* [Prediction Tracing Tool](testing/prediction-tracing-tool.md)

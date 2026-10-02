@@ -122,11 +122,11 @@
     <Content Include="..\..\Templates\NEW_TEMPLATE_README.txt">
       <Link>Templates\NEW_TEMPLATE_README.txt</Link>
     </Content>
-    <Content Include="..\..\Templates\RemoteStructSerializer.NetCodeSourceGenerator.additionalfile">
-      <Link>Templates\RemoteStructSerializer.NetCodeSourceGenerator.additionalfile</Link>
+    <Content Include="..\..\Templates\RPCStructSerializer.NetCodeSourceGenerator.additionalfile">
+      <Link>Templates\RPCStructSerializer.NetCodeSourceGenerator.additionalfile</Link>
     </Content>
-    <Content Include="..\..\Templates\RemoteStructSerializerRegistrationSystem.NetCodeSourceGenerator.additionalfile">
-      <Link>Templates\RemoteStructSerializerRegistrationSystem.NetCodeSourceGenerator.additionalfile</Link>
+    <Content Include="..\..\Templates\RPCStructSerializerRegistrationSystem.NetCodeSourceGenerator.additionalfile">
+      <Link>Templates\RPCStructSerializerRegistrationSystem.NetCodeSourceGenerator.additionalfile</Link>
     </Content>
     <Content Include="..\..\Templates\RpcCommandSerializer.NetCodeSourceGenerator.additionalfile">
       <Link>Templates\RpcCommandSerializer.NetCodeSourceGenerator.additionalfile</Link>

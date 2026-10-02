@@ -32,7 +32,7 @@ namespace Unity.Netcode
     /// </para>
     /// <para>
     /// <b>Usage: </b> To send an RPC declared using the <see cref="IRpcCommand"/> interface, you should create a new entity with your rpc message component,
-    /// <i>as well as a <see cref="SendRpcCommandRequest"/> (which will notify the NetCode system that it exists, and send it)</i>.
+    /// <i>as well as a <see cref="SendRpcCommandRequest"/> (which will notify the Netcode system that it exists, and send it)</i>.
     /// It is best to do this with an archetype to avoid runtime structural changes:
     /// </para>
     /// <code>

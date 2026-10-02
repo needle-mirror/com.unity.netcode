@@ -66,7 +66,7 @@ namespace Unity.Netcode.Tracing
         {
             // Set a static reference so that the singleton and it's data can be read outside playmode.
             // TracingDataAccess is responsible for disposing the singleton.
-            if (state.Enabled && m_TracingDataQuery.TryGetSingletonRW<TracingDataSingleton>(out var tracingDataSingleton))
+            if (state.Enabled && m_TracingDataQuery.TryGetSingletonRW<TracingDataSingleton>(out var tracingDataSingleton) && tracingDataSingleton.ValueRO.IsCreated)
             {
                 using var ghostsToCollect = m_UpdateGhostDataQuery.ToEntityArray(Allocator.Temp);
 
@@ -123,14 +123,32 @@ namespace Unity.Netcode.Tracing
     internal partial struct TraceEndFrameSystem : ISystem
     {
         EntityQuery m_TracingDataQuery;
+        EntityQuery m_SnapshotAckQuery;
         ComponentTypeHandle<GhostInstance> m_GhostInstanceHandle;
+        NetworkTick m_LastSeenSnapshotTick;
 
         public void OnCreate(ref SystemState state)
         {
             state.RequireForUpdate<NetworkStreamInGame>();
             state.RequireForUpdate<TracingDataSingleton>();
             m_TracingDataQuery = state.EntityManager.CreateEntityQuery(typeof(TracingDataSingleton));
+            m_SnapshotAckQuery = state.EntityManager.CreateEntityQuery(new EntityQueryBuilder(Allocator.Temp).WithAll<NetworkSnapshotAck>());
             m_GhostInstanceHandle = state.GetComponentTypeHandle<GhostInstance>();
+        }
+
+        // The frame received a snapshot when the NetworkSnapshotAck last-received tick advanced since the previous frame.
+        bool DidReceiveSnapshotThisFrame(ref SystemState state)
+        {
+            state.EntityManager.CompleteDependencyBeforeRO<NetworkSnapshotAck>();
+            if (!m_SnapshotAckQuery.TryGetSingleton<NetworkSnapshotAck>(out var ack))
+                return false;
+            var snapshotTick = ack.LastReceivedSnapshotByLocal;
+            if (!snapshotTick.IsValid || snapshotTick.Equals(m_LastSeenSnapshotTick))
+                return false;
+
+            var isFirstBaseline = !m_LastSeenSnapshotTick.IsValid;
+            m_LastSeenSnapshotTick = snapshotTick;
+            return !isFirstBaseline;
         }
 
         [BurstCompile]
@@ -138,7 +156,10 @@ namespace Unity.Netcode.Tracing
         {
             var tracingDataSingleton = m_TracingDataQuery.GetSingletonRW<TracingDataSingleton>();
             if (!TracingDataAccess.Config.Data.IsTracingEnabledAndReady())
+            {
+                m_LastSeenSnapshotTick = NetworkTick.Invalid;
                 return;
+            }
             var networkTime = SystemAPI.GetSingleton<NetworkTime>();
             if (!networkTime.ServerTick.IsValid) return;
 
@@ -148,6 +169,7 @@ namespace Unity.Netcode.Tracing
                 tick = new TickID() {value = networkTime.ServerTick},
                 networkTime = networkTime,
                 tickDeltaTime = state.WorldUnmanaged.Time.DeltaTime,
+                snapshotReceivedThisFrame = DidReceiveSnapshotThisFrame(ref state),
             };
             rawState.SetSystemPairOverride(new SystemID(TypeManager.GetSystemTypeIndex<TraceEndPredictionSystem>(), tracePosition: TracePosition.netcode), WorldID.WorldType.Client);
             m_GhostInstanceHandle.Update(ref state);
@@ -259,6 +281,8 @@ namespace Unity.Netcode.Tracing
 
         internal static void UpdateGhostNames(EntityManager em, RefRW<TracingDataSingleton> tracingDataSingleton, NativeArray<Entity> ghostsToCollect)
         {
+            if (!tracingDataSingleton.ValueRO.IsCreated)
+                return;
             foreach (var ghost in ghostsToCollect)
             {
                 var ghostInstance = em.GetComponentData<GhostInstance>(ghost);

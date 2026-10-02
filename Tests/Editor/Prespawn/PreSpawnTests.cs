@@ -729,6 +729,7 @@ namespace Unity.Netcode.Tests.PrespawnTests
         }
 
         [Test]
+        [Description("Guards against a parked despawn resolving onto the respawned incarnation of a prespawn.")]
         public void PrespawnsCanGetRelevantAgain()
         {
             int rows = 5;
@@ -745,6 +746,13 @@ namespace Unity.Netcode.Tests.PrespawnTests
                 testWorld.CreateWorlds(true, 1);
                 SubSceneHelper.LoadSubSceneInWorlds(testWorld, subScene);
 
+                // Keeps a received despawn parked while the respawn round-trips.
+                var clientWorld = testWorld.ClientWorlds[0];
+                var clientTickRate = NetworkTimeSystem.DefaultClientTickRate;
+                clientTickRate.InterpolationTimeNetTicks = 20;
+                var clientTickRateEntity = testWorld.TryGetSingletonEntity<ClientTickRate>(clientWorld);
+                clientWorld.EntityManager.SetComponentData(clientTickRateEntity, clientTickRate);
+
                 testWorld.Connect();
                 testWorld.GoInGame();
 
@@ -754,34 +762,49 @@ namespace Unity.Netcode.Tests.PrespawnTests
                 ref var ghostRelevancy = ref testWorld.GetSingletonRW<GhostRelevancy>(testWorld.ServerWorld).ValueRW;
                 ghostRelevancy.GhostRelevancyMode = GhostRelevancyMode.SetIsIrrelevant;
                 var relevancySet = ghostRelevancy.GhostRelevancySet;
-                var query = testWorld.ServerWorld.EntityManager.CreateEntityQuery(
+                var serverQuery = testWorld.ServerWorld.EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<GhostInstance>(), ComponentType.ReadOnly<PreSpawnedGhostIndex>());
-                var ghostComponents = query.ToComponentDataArray<GhostInstance>(Allocator.Temp);
-                var remoteClientId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value;
+                var ghostComponents = serverQuery.ToComponentDataArray<GhostInstance>(Allocator.Temp);
+                var remoteClientId = testWorld.GetSingleton<NetworkId>(clientWorld).Value;
                 for (int i = 0; i < ghostComponents.Length; ++i)
                 {
                     var ghostId = ghostComponents[i].ghostId;
                     relevancySet.Add(new RelevantGhostForConnection(remoteClientId, ghostId), 1);
                 }
 
-                for(int i=0;i<16;++i)
-                    testWorld.Tick();
-
-                // Verify all ghosts have despawned
-                query = testWorld.ClientWorlds[0].EntityManager.CreateEntityQuery(
+                var prespawnQuery = clientWorld.EntityManager.CreateEntityQuery(
                     ComponentType.ReadOnly<GhostInstance>(), ComponentType.ReadOnly<PreSpawnedGhostIndex>());
-                Assert.AreEqual(0, query.CalculateEntityCount());
+                var placeholderQuery = clientWorld.EntityManager.CreateEntityQuery(
+                    ComponentType.ReadOnly<PendingSpawnPlaceholder>(), ComponentType.ReadOnly<PreSpawnedGhostIndex>());
+
+                testWorld.TickUntil(() => ParkedDespawns() == rows*columns, "all despawns to be received and parked");
+                var firstIncarnations = prespawnQuery.ToEntityArray(Allocator.Temp).ToArray();
+                Assert.AreEqual(rows*columns, firstIncarnations.Length);
 
                 relevancySet.Clear();
 
-                for(int i=0;i<16;++i)
+                testWorld.TickUntil(() => placeholderQuery.CalculateEntityCount() == rows*columns, "the respawns to be queued as placeholders");
+                for (int i = 0; i < 8; ++i)
+                    testWorld.Tick();
+                Assert.AreEqual(rows*columns, ParkedDespawns(), "The despawns should still be parked once the respawns are queued behind them");
+
+                // Past NetworkTimeSystem's snap threshold the interpolation tick jumps over both ticks in one frame, so the respawns promote before the despawns fire.
+                clientTickRate.InterpolationTimeNetTicks = 2;
+                clientWorld.EntityManager.SetComponentData(clientTickRateEntity, clientTickRate);
+                for (int i = 0; i < 4; ++i)
                     testWorld.Tick();
 
-                // Verify all ghosts have been spawned again
-                query = testWorld.ClientWorlds[0].EntityManager.CreateEntityQuery(
-                    ComponentType.ReadOnly<GhostInstance>(), ComponentType.ReadOnly<PreSpawnedGhostIndex>());
-                //+1 because there is also the scene list
-                Assert.AreEqual(rows*columns, query.CalculateEntityCount());
+                Assert.AreEqual(0, ParkedDespawns());
+                Assert.AreEqual(0, placeholderQuery.CalculateEntityCount());
+                foreach (var firstIncarnation in firstIncarnations)
+                    Assert.IsFalse(clientWorld.EntityManager.Exists(firstIncarnation), "A parked despawn destroyed the re-spawned incarnation and left the first one alive");
+                Assert.AreEqual(rows*columns, prespawnQuery.CalculateEntityCount());
+
+                int ParkedDespawns()
+                {
+                    clientWorld.EntityManager.CompleteAllTrackedJobs();
+                    return testWorld.GetSingleton<GhostDespawnQueues>(clientWorld).InterpolatedDespawnQueue.Count;
+                }
             }
         }
 

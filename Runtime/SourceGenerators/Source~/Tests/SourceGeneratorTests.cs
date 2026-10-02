@@ -2365,6 +2365,33 @@ namespace Unity.Netcode.GeneratorTests
         }
 
         [Test]
+        public void TypeDescription_StableHash_IsPinnedAndFollowsEquality()
+        {
+            var description = new TypeDescription
+            {
+                TypeFullName = "Unity.Mathematics.float3",
+                Key = "float3",
+                Attribute = new TypeAttribute { quantization = -1, subtype = 0, smoothing = 0 }
+            };
+
+            // This hash names generated serializer types and their files, so it has to be identical
+            // on every compile, not just within one process. The pinned value catches a regression to
+            // GetHashCode(), which CoreCLR seeds per process.
+            Assert.AreEqual(0x6B3EE5602F6D4673UL, description.GetStableHash());
+
+            // TypeFullName is not part of Equals, so it must not change the hash either.
+            var sameDescription = description;
+            sameDescription.TypeFullName = "Some.Other.Name";
+            Assert.AreEqual(description, sameDescription);
+            Assert.AreEqual(description.GetStableHash(), sameDescription.GetStableHash());
+
+            var quantized = description;
+            quantized.Attribute.quantization = 1000;
+            Assert.AreNotEqual(description, quantized);
+            Assert.AreNotEqual(description.GetStableHash(), quantized.GetStableHash());
+        }
+
+        [Test]
         public void SourceGenerator_FixedList_SequentialRequirement()
         {
             var testData = @"
@@ -3082,48 +3109,48 @@ namespace Unity.Netcode.GeneratorTests
         }
 
         [Test]
-        public void SourceGenerator_Remotes_RemoteStruct()
+        public void SourceGenerator_RPC_Struct()
         {
             var testData = @"
             using Unity.Netcode;
-            namespace Unity.Test.Remotes
+            namespace Unity.Test.RPCs
             {
-                [Remote]
-                public partial struct TestRemote
+                [CustomMessage]
+                public partial struct TestRPC
                 {
                 }
             }
             ";
 
-            RemoteAttributeDeclarationTests(testData);
+            RPCAttributeDeclarationTests(testData);
         }
 
         [Test]
-        public void SourceGenerator_Remotes_RemoteStruct_AttributeFullName()
+        public void SourceGenerator_RPC_Struct_AttributeFullName()
         {
             var testData = @"
             using Unity.Netcode;
-            namespace Unity.Test.Remotes
+            namespace Unity.Test.RPCs
             {
-                [RemoteAttribute]
-                public partial struct TestRemote
+                [CustomMessage]
+                public partial struct TestRPC
                 {
                 }
             }
             ";
 
-            RemoteAttributeDeclarationTests(testData);
+            RPCAttributeDeclarationTests(testData);
         }
 
-        private void RemoteAttributeDeclarationTests(string testData)
+        private void RPCAttributeDeclarationTests(string testData)
         {
             var receiver = GeneratorTestHelpers.CreateSyntaxReceiver();
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            Assert.AreEqual(1, walker.Receiver.Remotes.Count, "Remote struct not identified.");
+            Assert.AreEqual(1, walker.Receiver.RPCs.Count, "RPC struct not identified.");
             var results = GeneratorTestHelpers.RunGenerators(tree);
-            Assert.AreEqual(2, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the Remote and one for the CommandSerialiser (RPC).");
+            Assert.AreEqual(2, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the RPC and one for the CommandSerialiser (RPC).");
 
             var root = results.GeneratedSources[0].SyntaxTree.GetCompilationUnitRoot();
 
@@ -3132,7 +3159,7 @@ namespace Unity.Netcode.GeneratorTests
             Assert.AreEqual(SyntaxKind.NamespaceDeclaration, root.Members[0].Kind(), "First memeber is not a namespace.");
             var namespaceDeclaration = (NamespaceDeclarationSyntax)root.Members[0];
 
-            Assert.AreEqual("Unity.Test.Remotes", namespaceDeclaration.Name.ToString(), "Generated namespace is incorrect. It should match the namespace of the Remote Struct");
+            Assert.AreEqual("Unity.Test.RPCs", namespaceDeclaration.Name.ToString(), "Generated namespace is incorrect. It should match the namespace of the RPC Struct");
 
             // check namespace only contrains one declaration
             Assert.AreEqual(1, namespaceDeclaration.Members.Count, "Generated namespace should only contain new partial struct.");
@@ -3143,7 +3170,7 @@ namespace Unity.Netcode.GeneratorTests
             var generatedStructDeclaration = (StructDeclarationSyntax)namespaceDeclaration.Members[0];
 
             // check its got the right name
-            Assert.AreEqual("TestRemote", generatedStructDeclaration.Identifier.Text, "Generated Remote struct has the wrong name. It should match the provided struct name (since its a partial extension).");
+            Assert.AreEqual("TestRPC", generatedStructDeclaration.Identifier.Text, "Generated RPC struct has the wrong name. It should match the provided struct name (since its a partial extension).");
 
             // check its partial
             var partialNode = from mod in generatedStructDeclaration.Modifiers where mod.IsKind(SyntaxKind.PartialKeyword) select mod;
@@ -3151,19 +3178,19 @@ namespace Unity.Netcode.GeneratorTests
 
             // Check it has the correct inheritance
             var baseType = generatedStructDeclaration.DescendantNodes().OfType<SimpleBaseTypeSyntax>()
-                .FirstOrDefault(node => node.ToString().Contains("IRemote"));
+                .FirstOrDefault(node => node.ToString().Contains("ICustomMessage"));
             Assert.IsNotNull(baseType);
         }
 
         [Test]
-        public void SourceGenerator_Remotes_HandleFunction()
+        public void SourceGenerator_RPC_HandleFunction()
         {
             var testData = @"
             using Unity.Netcode;
-            namespace Unity.Test.Remotes
+            namespace Unity.Test.RPCs
             {
-                [Remote]
-                public partial struct TestRemote
+                [CustomMessage]
+                public partial struct TestRPC
                 {
                     public int value;
                     public void Handle()
@@ -3177,27 +3204,27 @@ namespace Unity.Netcode.GeneratorTests
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            Assert.AreEqual(1, walker.Receiver.Remotes.Count, "Remote struct not identified.");
+            Assert.AreEqual(1, walker.Receiver.RPCs.Count, "RPC struct not identified.");
             var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
             var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
-            Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the Remote and one for the CommandSerialiser (RPC).");
+            Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the RPC and one for the CommandSerialiser (RPC).");
 
             // We should probably test for more things here but its a very simple generator
         }
 
         [Test]
-        public void SourceGenerator_Remotes_RemoteMethod()
+        public void SourceGenerator_RPC_Method()
         {
             var testData = @"
             using Unity.Netcode;
-            namespace Unity.Test.Remotes
+            namespace Unity.Test.RPCs
             {
-                public class RemoteMethod
+                public class RPCMethod
                 {
-                    [Remote(Directionality.ServerToClient)]
+                    [RPC(SendDirection.ServerToClient)]
                     public static void TestServerToClient( int testValue )
                     { }
-                    [Remote(directionality:Directionality.ClientToServer)]
+                    [RPC(sendDirection:SendDirection.ClientToServer)]
                     public static void TestClientToServer( int testValue )
                     { }
                 }
@@ -3208,22 +3235,82 @@ namespace Unity.Netcode.GeneratorTests
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            Assert.AreEqual(2, walker.Receiver.Remotes.Count, "Remote struct not identified.");
+            Assert.AreEqual(2, walker.Receiver.RPCs.Count, "RPC struct not identified.");
             var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
             var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols,tree);
             Assert.AreEqual(5, results.GeneratedSources.Length, "Num generated files does not match the expected number.");
         }
 
         [Test]
-        public void SourceGenerator_Remotes_GhostRemoteMethod()
+        public void SourceGenerator_GhostBehaviour_InGlobalNamespace_GeneratesValidPartialClass()
         {
             var testData = @"
             using Unity.Netcode;
 
-            public class RemoteMethod : GhostBehaviour
+            public partial class GlobalNamespaceBehaviour : GhostBehaviour
             {
-                [Remote(Directionality.ServerToClient)]
-                public void TestRemoteMethod( int someValue )
+                GhostField<int> m_Health = new(10);
+            }
+            ";
+
+            var receiver = GeneratorTestHelpers.CreateSyntaxReceiver();
+            var walker = new TestSyntaxWalker { Receiver = receiver };
+            var tree = CSharpSyntaxTree.ParseText(testData);
+            tree.GetCompilationUnitRoot().Accept(walker);
+            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" }; //todo: remove once the experimental define is removed
+            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+
+            var generatedPartial = results.GeneratedSources.FirstOrDefault(s => s.HintName.Contains("GlobalNamespaceBehaviour_generate"));
+            Assert.IsNotNull(generatedPartial.SourceText, "The partial class for the GhostBehaviour was not generated.");
+            var generatedText = generatedPartial.SourceText.ToString();
+            Assert.IsFalse(generatedText.Contains("<global namespace>"), $"Generated code must not emit Roslyn's '<global namespace>' placeholder:\n{generatedText}");
+            Assert.IsFalse(generatedText.Contains("namespace "), $"A GhostBehaviour in the global namespace must not be wrapped in a namespace declaration:\n{generatedText}");
+            var syntaxErrors = CSharpSyntaxTree.ParseText(generatedText).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.AreEqual(0, syntaxErrors.Length, $"Generated code has syntax errors: {string.Join<Diagnostic>("\n", syntaxErrors)}\n{generatedText}");
+            Assert.AreEqual(0, results.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", results.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        [Test]
+        public void SourceGenerator_GhostBehaviour_InNamespace_GeneratesPartialClassInSameNamespace()
+        {
+            var testData = @"
+            using Unity.Netcode;
+
+            namespace My.Game.Namespace
+            {
+                public partial class NamespacedBehaviour : GhostBehaviour
+                {
+                    GhostField<int> m_Health = new(10);
+                }
+            }
+            ";
+
+            var receiver = GeneratorTestHelpers.CreateSyntaxReceiver();
+            var walker = new TestSyntaxWalker { Receiver = receiver };
+            var tree = CSharpSyntaxTree.ParseText(testData);
+            tree.GetCompilationUnitRoot().Accept(walker);
+            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" }; //todo: remove once the experimental define is removed
+            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+
+            var generatedPartial = results.GeneratedSources.FirstOrDefault(s => s.HintName.Contains("NamespacedBehaviour_generate"));
+            Assert.IsNotNull(generatedPartial.SourceText, "The partial class for the GhostBehaviour was not generated.");
+            var generatedText = generatedPartial.SourceText.ToString();
+            Assert.IsTrue(generatedText.Contains("namespace My.Game.Namespace"), $"Generated partial class must live in the user's namespace:\n{generatedText}");
+            var syntaxErrors = CSharpSyntaxTree.ParseText(generatedText).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.AreEqual(0, syntaxErrors.Length, $"Generated code has syntax errors: {string.Join<Diagnostic>("\n", syntaxErrors)}\n{generatedText}");
+            Assert.AreEqual(0, results.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", results.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        [Test]
+        public void SourceGenerator_RPC_GhostRPCMethod()
+        {
+            var testData = @"
+            using Unity.Netcode;
+
+            public class RPCMethod : GhostBehaviour
+            {
+                [RPC(SendDirection.ServerToClient)]
+                public void TestRPCMethod( int someValue )
                 { }
             }
             ";
@@ -3232,10 +3319,91 @@ namespace Unity.Netcode.GeneratorTests
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            Assert.AreEqual(1, walker.Receiver.Remotes.Count, "Remote struct not identified.");
+            Assert.AreEqual(1, walker.Receiver.RPCs.Count, "RPC struct not identified.");
             var preprocessorSymbols = new [] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
             var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
-            Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the Remote and one for the CommandSerialiser (RPC).");
+            Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the RPC and one for the CommandSerialiser (RPC).");
+        }
+
+        const string k_MsBuildProjectPath = "ProjectPath.UnityAdditionalFile.txt";
+        const string k_BeeProjectPath = "Unity.Netcode.UnityAdditionalFile.txt";
+
+        const string k_MinimalGhostSource = @"
+            using Unity.Entities;
+            using Unity.Netcode;
+
+            namespace ProjectPathTests
+            {
+                public struct SomeComponent : IComponentData
+                {
+                    [GhostField] public int Value;
+                }
+            }
+            ";
+
+        /// <summary>
+        /// Run the generator with the global project path override removed, so the project path can only come from
+        /// the additional files, and with <paramref name="extraFiles"/> appended after the package templates.
+        /// </summary>
+        static void RunGeneratorWithoutProjectPathOption(params AdditionalText[] extraFiles)
+        {
+            var toRun = CSharpSyntaxTree.ParseText(k_MinimalGhostSource);
+            GeneratorTestHelpers.RunGeneratorsWithAllOptions(removedOptions: [GlobalOptions.ProjectPath], extraAdditionalFiles: extraFiles, syntaxTree: toRun);
+        }
+
+        public enum SystemToUse
+        {
+            MSBuild,
+            Bee
+        }
+
+        [Test]
+        public void ProjectPathIsResolvedWhenAnotherAdditionalFileComesFirst([Values] SystemToUse systemToUse)
+        {
+            var projectPath = GeneratorTestHelpers.CreateTempProjectDirectory();
+            try
+            {
+                GeneratorTestHelpers.InMemoryAdditionalFile file;
+                if (systemToUse == SystemToUse.MSBuild)
+                {
+                    var markerPath = Path.Combine(projectPath, "Library", "MSBuild", k_MsBuildProjectPath);
+                    // MsBuild appends a newline to the file
+                    file = new GeneratorTestHelpers.InMemoryAdditionalFile(markerPath, projectPath + Environment.NewLine);
+                }
+                else
+                {
+                    var markerPath = Path.Combine(projectPath, "Library", "Bee", k_BeeProjectPath);
+                    file = new GeneratorTestHelpers.InMemoryAdditionalFile(markerPath, projectPath);
+                }
+
+                // WriteLinesToFile, which the MSBuild pipeline uses to produce this file, appends a trailing newline.
+                RunGeneratorWithoutProjectPathOption(file);
+
+                Assert.AreEqual(projectPath, Helpers.ProjectPath, "The project path must be resolved by file name, whatever its position in AdditionalFiles.");
+                Assert.IsTrue(Helpers.CanWriteFiles, "Resolving the project path should leave file writing enabled.");
+            }
+            finally
+            {
+                Directory.Delete(projectPath, true);
+            }
+        }
+
+        [Test]
+        public void MissingProjectPathAdditionalFileDisablesDiskWritesInsteadOfThrowing()
+        {
+            Assert.DoesNotThrow(() => RunGeneratorWithoutProjectPathOption());
+            Assert.IsFalse(Helpers.CanWriteFiles, "Without a project path the generator must not try to write files.");
+            Assert.IsFalse(Helpers.WriteLogToDisk, "Without a project path the generator must not try to write logs.");
+        }
+
+        [Test]
+        public void ProjectPathAdditionalFileHoldingSomethingOtherThanAPathIsIgnored()
+        {
+            var markerPath = Path.Combine("Library", "MSBuild", k_MsBuildProjectPath);
+
+            var additionalFile = new GeneratorTestHelpers.InMemoryAdditionalFile(markerPath,"#templateid:Some.Template" + Environment.NewLine + "body");
+            Assert.DoesNotThrow(() => RunGeneratorWithoutProjectPathOption(additionalFile));
+            Assert.IsFalse(Helpers.CanWriteFiles, "A file that is not a project path must not be used as one.");
         }
     }
 }

@@ -2,6 +2,24 @@
 uid: changelog
 ---
 
+## [7.1.0] - 2026-10-02
+
+### Added
+* Prediction tracing tool: this tool allows you to debug your prediction loop, diffing the client and server state per predicted tick and system for an in editor binary world setup.
+
+### Changed
+* Updated Single World Host smoothing to disabled by default for ghost prefabs.
+* The methods in `DefaultDriverConstructor` don't need their `INetworkInterface` arguments to be unmanaged types anymore. This is in line with the same relaxation having been made in the Unity Transport package.
+* The snapshot synchronisation system optionally no longer considers an unknown ghost type received on clients as an immediate fatal error. There is now a configurable timeout value `NetcodeConfig.GhostPrefabLoadingTimeout` which controls when this should be considered a fatal error. It also allows the client to destroy a ghost type (like unload a subscene with ghost prefab references) ahead of the server.
+* `SnapshotHistorySize` is now configurable on a per-ghost-type basis, allowing you to reduce the memory consumed by a ghost's snapshot history for ghosts sent below the default 60Hz. The recommended value (and its tooltip) is visible in the ghost authoring UI.
+
+### Fixed
+* The `GhostAuthoringInspectionComponentEditor` no longer throws exceptions when it is open while exiting playmode.
+* `NetworkStreamDriver.Disconnect` always disconnected on the first driver of the `NetworkDriverStore` instead of the driver the connection was established on. With more than one driver registered, this left the requested connection connected and could close an unrelated one instead.
+* Removed an infinite retry loop in `GhostSendSystem`'s snapshot send loop: a `BeginSend` failure other than `NetworkPacketOverflow` (most commonly `NetworkSendQueueFull`) was never treated as fatal, so the job spun forever and hung the server instead of aborting.
+* Prespawned ghosts that became irrelevant occasionally failed to become relevant again for a connection. A despawn still held for the interpolation delay could resolve onto the re-spawned entity and destroy it.
+* `GhostDespawnSystem` now accounts for the fractional part of `NetworkTime.InterpolationTick`, so interpolated ghosts no longer despawn up to one tick ahead of the timeline the rest of the interpolation pipeline uses.
+
 ## [7.0.0] - 2026-09-07
 
 ### Added
@@ -13,20 +31,11 @@ uid: changelog
 * ClientServerBootstrap.ClientWorld/ServerWorld APIs now use NetcodeWorld instead of World. Those worlds were already internally NetcodeWorlds. This change makes this explicit in the API.
 
 ### Deprecated
-
-
-### Removed
 * Numerous APIs that were previously obsolete (as warnings) are now hard errors (`[Obsolete(..., true)]`) and no longer functional. They are retained only as compile-time migration guidance and will be deleted in a later release.
 
 ### Fixed
 * Auto Connect Port is now non-zero by default. First time user experience will be with netcode worlds automatically created and connecting instead of just created, but not connected.
 * Fixed an issue where a ghost prefab baked into multiple loaded subscenes could leave the ghost collection prefab pointing at a previously unloaded/deleted entity prefab when subscenes were loaded, unloaded and reloaded. The reference now correctly updates to an instance created from the reloaded subscenes.
-
-### Security
-
-
-### Obsolete
-
 
 ## [6.7.0] - 2026-08-25
 

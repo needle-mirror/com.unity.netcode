@@ -300,11 +300,9 @@ namespace Unity.Netcode.Tests
         {
             get
             {
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-                // At history size 6 the server withholds new snapshots until the client acks the in-flight ones, throttling send cadence like a low MaxSendRate and breaking accurate interpolation.
-                yield return new TestCaseData(10, 60, 60).SetName("ClientCanInterpolateAccurately");
-#endif
-                yield return new TestCaseData(7, 30, 15).SetName("ClientInterpolatesWithinToleranceWhenMissingData");
+                // Pin history to max; the NETCODE_SNAPSHOT_HISTORY_SIZE_* defines would otherwise shift the send cadence. The missing-data case passes 0 (global default) to keep reduced-history coverage.
+                yield return new TestCaseData(10, 60, 60, GhostSystemConstants.MaxSnapshotHistorySize).SetName("ClientCanInterpolateAccurately");
+                yield return new TestCaseData(7, 30, 15, 0).SetName("ClientInterpolatesWithinToleranceWhenMissingData");
             }
         }
 
@@ -321,7 +319,7 @@ namespace Unity.Netcode.Tests
         /// Set <see cref="DebugMode"/> to true to enable printing debug data for this test
         /// </remarks>
         [TestCaseSource(nameof(TestCases))]
-        public void InterpolationProducesSmoothValues(int ticksPerStateChange, int simulationTickRate, int maxSendRate)
+        public void InterpolationProducesSmoothValues(int ticksPerStateChange, int simulationTickRate, int maxSendRate, int snapshotHistorySize)
         {
             ServerDataAtTick.Clear();
             ServerMovementAtTick.Clear();
@@ -348,6 +346,7 @@ namespace Unity.Netcode.Tests
             ghostAuthoringComponent.OptimizationMode = GhostOptimizationMode.Static;
             ghostAuthoringComponent.HasOwner = true;
             ghostAuthoringComponent.MaxSendRate = MaxSendRate;
+            ghostAuthoringComponent.SnapshotHistorySize = (byte) snapshotHistorySize;
 
             Assert.IsTrue(testWorld.CreateGhostCollection(authoringGhostPrefabs.ToArray()));
             testWorld.CreateWorlds(true, 1);

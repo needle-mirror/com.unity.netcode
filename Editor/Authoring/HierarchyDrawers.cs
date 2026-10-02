@@ -7,7 +7,7 @@ using UnityEngine.UIElements;
 
 namespace Unity.Netcode.Editor
 {
-    /// <summary>Decorator that draws NetCode related data into the DOTS Hierarchy VisualElements.</summary>
+    /// <summary>Decorator that draws Netcode related data into the DOTS Hierarchy VisualElements.</summary>
     class DotsHierarchyItemDecorator : IHierarchyItemDecorator
     {
         const string k_GhostIconElement = "Ghost Icon";
@@ -104,7 +104,7 @@ namespace Unity.Netcode.Editor
         }
     }
 
-    /// <summary>Draws NetCode related data onto the Hierarchy Window.</summary>
+    /// <summary>Draws Netcode related data onto the Hierarchy Window.</summary>
     [InitializeOnLoad]
     static class LegacyHierarchyDrawer
     {

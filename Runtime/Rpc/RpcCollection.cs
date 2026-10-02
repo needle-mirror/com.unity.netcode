@@ -279,9 +279,9 @@ namespace Unity.Netcode
 
 #if ENABLE_UNITY_RPC_REGISTRATION_LOGGING
 #if UNITY_DOTS_DEBUG
-                UnityEngine.Debug.Log(String.Format("NetCode RPC Method hash 0x{0:X} index {1} type {2}", m_RpcData[i].TypeHash, i, m_RpcData[i].RpcType));
+                UnityEngine.Debug.Log(String.Format("Netcode RPC Method hash 0x{0:X} index {1} type {2}", m_RpcData[i].TypeHash, i, m_RpcData[i].RpcType));
 #else
-                UnityEngine.Debug.Log(String.Format("NetCode RPC Method hash {0} index {1}", m_RpcData[i].TypeHash, i));
+                UnityEngine.Debug.Log(String.Format("Netcode RPC Method hash {0} index {1}", m_RpcData[i].TypeHash, i));
 #endif
 #endif
             }

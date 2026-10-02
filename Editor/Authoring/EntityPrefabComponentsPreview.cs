@@ -21,7 +21,7 @@ namespace Unity.Netcode.Editor
         }
 
         /// <summary>Triggers the baking conversion process on the 'authoringComponent' and appends all resulting baked entities and components to the 'bakedDataMap'.</summary>
-        public void BakeEntireNetcodePrefab(BaseGhostSettings ghostAuthoring, GhostAuthoringInspectionComponent inspectionComponent, Dictionary<GhostAuthoringInspectionComponent, BakedResult> cachedBakedResults)
+        public void BakeEntireNetcodePrefab(BaseGhostSettings ghostAuthoring, GhostAuthoringInspectionComponent inspectionComponent)
         {
             GhostAuthoringInspectionComponent.forceBake = false;
             if (ghostAuthoring == null)
@@ -91,7 +91,7 @@ namespace Unity.Netcode.Editor
 
                 var primaryEntitiesMap = new HashSet<Entity>(16);
 
-                CreatedBakedResultForPrimaryEntities(bakeResult, world, primaryEntitiesMap, ghostBlobAsset, cachedBakedResults, isGhostObject, bakerOverrides, primaryEntity);
+                CreatedBakedResultForPrimaryEntities(bakeResult, world, primaryEntitiesMap, ghostBlobAsset, isGhostObject, bakerOverrides, primaryEntity);
                 CreatedBakedResultForAdditionalEntities(bakeResult, world, primaryEntitiesMap, ghostBlobAsset, bakerOverrides);
             }
             finally
@@ -132,7 +132,7 @@ namespace Unity.Netcode.Editor
             return collected;
         }
 
-        static void CreatedBakedResultForPrimaryEntities(BakedResult bakedResult, World world, HashSet<Entity> primaryEntitiesMap, BlobAssetReference<GhostPrefabBlobMetaData> blobAssetReference, Dictionary<GhostAuthoringInspectionComponent, BakedResult> cachedBakedResults, bool isGhostObject, List<GhostVariantBakedOverride> bakerOverrides, Entity ghostObjectEntity)
+        static void CreatedBakedResultForPrimaryEntities(BakedResult bakedResult, World world, HashSet<Entity> primaryEntitiesMap, BlobAssetReference<GhostPrefabBlobMetaData> blobAssetReference, bool isGhostObject, List<GhostVariantBakedOverride> bakerOverrides, Entity ghostObjectEntity)
         {
             foreach (var t in bakedResult.GhostAuthoring.GetComponentsInChildren<Transform>())
             {
@@ -150,7 +150,7 @@ namespace Unity.Netcode.Editor
                 };
                 var discoveredInspectionComponent = goResult.SourceInspection;
                 if (discoveredInspectionComponent != null)
-                    cachedBakedResults[discoveredInspectionComponent] = bakedResult;
+                    GhostAuthoringInspectionComponentEditor.cachedBakedResults.Store(discoveredInspectionComponent, bakedResult);
 
                 Entity primaryEntity;
                 if (isGhostObject)

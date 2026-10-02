@@ -8,7 +8,7 @@ using UnityEngine.Scripting.APIUpdating;
 namespace Unity.Netcode
 {
     /// <summary>
-    /// The default serialization strategy for the <see cref="Unity.Transforms.LocalTransform"/> components provided by the NetCode package.
+    /// The default serialization strategy for the <see cref="Unity.Transforms.LocalTransform"/> components provided by the Netcode package.
     /// </summary>
     [Preserve]
     [GhostComponentVariation(typeof(Transforms.LocalTransform), "Transform - 3D")]

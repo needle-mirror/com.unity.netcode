@@ -1,5 +1,5 @@
 using System;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Entities;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Collections;
@@ -555,7 +555,7 @@ namespace Unity.Netcode
                 {
                     //We iterate over the GhostTypeCollection instead of the GhostPrefabCollection as counter because it is guarateed
                     //that the GhostPrefabCollection length is always less or equal the GhostPrefabCollection size. But we assert this here.
-                    Assertions.Assert.IsTrue(GhostTypeCollection.Length <= GhostPrefabCollection.Length);
+                    UnityEngine.Assertions.Assert.IsTrue(GhostTypeCollection.Length <= GhostPrefabCollection.Length);
                     for (ghostTypeId = 0; ghostTypeId < GhostTypeCollection.Length; ++ghostTypeId)
                     {
                         if (GhostPrefabCollection[ghostTypeId].GhostType == ghostTypes[0])

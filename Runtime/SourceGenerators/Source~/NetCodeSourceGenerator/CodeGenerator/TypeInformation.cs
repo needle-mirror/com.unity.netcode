@@ -92,8 +92,8 @@ namespace Unity.Netcode.Generators
         //for fixed buffers and fixed list, the number of elements
         public int ElementCount;
 
-        public bool IsRemote;
-        public bool IsAutoInvokeRemote;
+        public bool IsGameObjectRPC;
+        public bool IsAutoInvokeRPC;
         public bool IsGhostBehaviourMethod;
 
         public TypeDescription Description

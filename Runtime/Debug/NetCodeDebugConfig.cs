@@ -8,7 +8,7 @@ using Unity.Entities;
 namespace Unity.Netcode
 {
     /// <summary>
-    /// Add this component to a singleton entity to configure the NetCode package logging level and to enable/disable packet dumps.
+    /// Add this component to a singleton entity to configure the Netcode package logging level and to enable/disable packet dumps.
     /// </summary>
     public struct NetcodeDebugConfig : IComponentData
     {

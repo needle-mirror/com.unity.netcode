@@ -15,7 +15,7 @@ namespace Unity.Netcode.Editor
     [CustomEditor(typeof(NetcodeConfig), true, isFallback = false)]
     internal class NetcodeConfigEditor : UnityEditor.Editor
     {
-        private const string k_LiveEditingWarning = " Therefore, be aware that the Global config is applied project-wide automatically:\n - Note that this can be overridden by any C# code that modifies these NetCode configuration singleton components manually. "+nameof(NetcodeConfig)+" only serves as a seed to the in world settings and is set at world creation time before all systems OnCreate.\n";
+        private const string k_LiveEditingWarning = " Therefore, be aware that the Global config is applied project-wide automatically:\n - Note that this can be overridden by any C# code that modifies these Netcode configuration singleton components manually. "+nameof(NetcodeConfig)+" only serves as a seed to the in world settings and is set at world creation time before all systems OnCreate.\n";
         private static readonly GUILayoutOption s_ButtonWidth = GUILayout.Width(90);
         const string k_DefaultConfigPath = "Assets/NetcodeConfig.asset";
 
@@ -45,7 +45,7 @@ namespace Unity.Netcode.Editor
         /// <summary>
         /// Fixes an issue where any config added to the preloaded assets is not automatically initialized.
         /// We (netcode) used the preloaded assets as our previous storage location for the global config.
-        /// Thus, users reported issues where the NetCodeConfig.Global would not reliably set when entering playmode.
+        /// Thus, users reported issues where the NetcodeConfig.Global would not reliably set when entering playmode.
         /// https://forum.unity.com/threads/occasionally-netcodeconfig-fails-to-load.1535359/
         /// </summary>
         [InitializeOnLoadMethod]
@@ -118,7 +118,7 @@ namespace Unity.Netcode.Editor
                                 SavedConfig = netCodeConfigs[0];
                             }
                         }
-                        inst.GlobalNetcodeConfig = EditorGUILayout.ObjectField(new GUIContent($"Required {nameof(NetcodeConfig)}", "Select the asset that NetCode will use, by default."), inst.GlobalNetcodeConfig, typeof(NetcodeConfig), allowSceneObjects: false) as NetcodeConfig;
+                        inst.GlobalNetcodeConfig = EditorGUILayout.ObjectField(new GUIContent($"Required {nameof(NetcodeConfig)}", "Select the asset that Netcode will use, by default."), inst.GlobalNetcodeConfig, typeof(NetcodeConfig), allowSceneObjects: false) as NetcodeConfig;
 
                         if (GUILayout.Button("Create & Set", s_ButtonWidth))
                         {
@@ -134,7 +134,7 @@ namespace Unity.Netcode.Editor
 
                     if (!SavedConfig)
                     {
-                        EditorGUILayout.HelpBox($"No Global NetCodeConfig is set. This is invalid. Note that even with a {nameof(NetcodeConfig)} you can still override ECS component based settings once the world is created. This config only seeds the initial settings component. Please raise a bug with the netcode team as you shouldn't be in this state.", MessageType.Error);
+                        EditorGUILayout.HelpBox($"No Global NetcodeConfig is set. This is invalid. Note that even with a {nameof(NetcodeConfig)} you can still override ECS component based settings once the world is created. This config only seeds the initial settings component. Please raise a bug with the netcode team as you shouldn't be in this state.", MessageType.Error);
                     }
 
                     EditorGUILayout.Separator();
@@ -154,7 +154,7 @@ namespace Unity.Netcode.Editor
                 },
 
                 // Populate the search keywords to enable smart search filtering and label highlighting:
-                keywords = new HashSet<string>(new[] {"NetCode", "NetCodeConfig", "TickRate", "SimulationTickRate", "NetworkTickRate", "NetworkSendRate"}),
+                keywords = new HashSet<string>(new[] {"Netcode", "NetcodeConfig", "TickRate", "SimulationTickRate", "NetworkTickRate", "NetworkSendRate"}),
             };
             return provider;
         }
@@ -181,14 +181,14 @@ namespace Unity.Netcode.Editor
             }
         }
 
-        // TODO (6.8): Once multiple NetCodeConfigs support are fully removed and non-global configs are stripped from builds via
+        // TODO (6.8): Once multiple NetcodeConfigs support are fully removed and non-global configs are stripped from builds via
         // HideFlags.DontSaveInBuild, IsGlobalConfig (and therefore this whole method) can be deleted.
         private static void ValidateConfig(NetcodeConfig config)
         {
             var isActuallyGlobalConfig = (config == SavedConfig);
             if (isActuallyGlobalConfig != config.m_IsGlobalConfig)
             {
-                Debug.LogWarning($"Netcode automatically updated which NetCodeConfig asset ('{AssetDatabase.GetAssetPath(config) ?? config.name}') is treated as the Global config. Check for modifications to the {nameof(NetcodeClientAndServerSettings)}.asset, and commit all changed netcode files. These warnings are expected when modifying the Global NetCodeConfig, and are harmless.", config);
+                Debug.LogWarning($"Netcode automatically updated which NetcodeConfig asset ('{AssetDatabase.GetAssetPath(config) ?? config.name}') is treated as the Global config. Check for modifications to the {nameof(NetcodeClientAndServerSettings)}.asset, and commit all changed netcode files. These warnings are expected when modifying the Global NetcodeConfig, and are harmless.", config);
                 config.m_IsGlobalConfig = isActuallyGlobalConfig;
                 EditorUtility.SetDirty(config);
             }
@@ -217,6 +217,7 @@ namespace Unity.Netcode.Editor
             GUI.enabled = !Application.isPlaying;
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(NetcodeConfig.EnableClientServerBootstrap)));
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(NetcodeConfig.HostWorldModeSelection)));
+            EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(NetcodeConfig.GhostPrefabLoadingTimeout)));
             //.
             EditorGUILayout.PropertyField(serializedObject.FindProperty(nameof(NetcodeConfig.ClientServerTickRate)), s_ClientServerTickRate);
             GUI.enabled = true;
@@ -395,7 +396,7 @@ namespace Unity.Netcode.Editor
                 if (!DuplicateConfigMessageDone)
                 {
                     // Step: Decide on a single global config for this build, and report on multiple-config usage.
-                    // Support for multiple NetCodeConfigs is deprecated (RemovedAfter 6.8). For now we keep building such
+                    // Support for multiple NetcodeConfigs is deprecated (RemovedAfter 6.8). For now we keep building such
                     // projects, but we (a) deterministically pick the Project Settings config as the global one,
                     // (b) warn the user, and (c) emit analytics so we can track how many projects still ship multiple configs.
                     MessageAndResolveMultipleConfigs();
@@ -446,9 +447,9 @@ namespace Unity.Netcode.Editor
                 if (configs.Count > 1)
                 {
                     var sb = new System.Text.StringBuilder();
-                    sb.Append($"[NetCodeConfig] Found {configs.Count} NetCodeConfig assets in this project. Support for multiple NetCodeConfigs is deprecated (RemovedAfter 6.8); only a single global config is supported. ");
+                    sb.Append($"[NetcodeConfig] Found {configs.Count} NetcodeConfig assets in this project. Support for multiple NetcodeConfigs is deprecated (RemovedAfter 6.8); only a single global config is supported. ");
                     sb.Append($"'{SavedConfig.name}' (selected in Project Settings > Multiplayer) will be used as the global config for this build. ");
-                    sb.Append("This commonly happens when a NetCodeConfig asset is duplicated (copy/paste). This check is a migration check and won't be called again. Please delete the extra asset(s). The following configs were found:");
+                    sb.Append("This commonly happens when a NetcodeConfig asset is duplicated (copy/paste). This check is a migration check and won't be called again. Please delete the extra asset(s). The following configs were found:");
                     foreach (var config in configs)
                     {
                         if (!config)
@@ -460,7 +461,7 @@ namespace Unity.Netcode.Editor
                     Debug.LogError(sb.ToString(), SavedConfig);
                 }
 
-                // Note: the project's NetCodeConfig count is reported via analytics through
+                // Note: the project's NetcodeConfig count is reported via analytics through
                 // GhostScaleAnalyticsData.NetCodeConfigCount (gathered on play-mode exit), so we don't send anything here.
             }
 

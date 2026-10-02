@@ -19,14 +19,28 @@ Snapshots have a minimum send size to ensure that they're not sent unless at lea
 
 By default, Netcode for Entities stores up to 32 snapshot history buffer entries for each connection and ghost chunk pair, as defined by `GhostSystemConstants.SnapshotHistorySize:32`. This allows future snapshots to [delta-compress](compression.md) newer `GhostField` values against the latest acked of these 32 previously-sent snapshots. The `const` value of 32 is best suited for ghosts sending at very high rates (such as 60Hz), providing roughly 500ms worth of history.
 
-However, for MMO-scale games (where `MaxSendRate`s are often significantly lower), smaller snapshot history sizes may be preferable.
-To change this `const`, define one of the following in your **Project Settings** > **Player** > **Scripting Define Symbols**:
+However, for MMO-scale games (where `MaxSendRate`s are often significantly lower), smaller snapshot history sizes may be preferable. Reducing the history size lowers memory consumption on both the server (per-connection, per-chunk baseline storage) and the client (the per-ghost received-snapshot ring buffer), which is especially valuable when you have large numbers of static or low-frequency ghosts. The trade-off is weaker delta-compression: with fewer stored baselines, the server is more likely to have overwritten an acked baseline slot before the client's ack arrives (at high round-trip-times or high send rates), which forces larger, less-compressed snapshots.
+
+### Globally, via scripting defines
+
+To change the global default `const`, define one of the following in your **Project Settings** > **Player** > **Scripting Define Symbols**:
 
 * `NETCODE_SNAPSHOT_HISTORY_SIZE_16` is a good middle-ground between size-reduction (for static ghosts) and ack availability (for dynamic ghosts). Recommended for projects where the highest `GhostPrefabCreation.Config.MaxSendRate` is 30Hz, or where the `ClientServerTickRate.NetworkTickRate` is 30.
 * `NETCODE_SNAPSHOT_HISTORY_SIZE_6` is best suited for larger scale projects, such as those with hundreds of dynamic ghosts, thousands of static ghosts, and where the player character controller is already sent at a significantly lower frequency due to congestion or widespread use of `GhostPrefabCreation.Config.MaxSendRate`.
 
+### Per ghost type, via authoring
+
+Use [`GhostAuthoringComponent.SnapshotHistorySize`](xref:Unity.Netcode.GhostAuthoringComponent.SnapshotHistorySize) (or [`GhostPrefabCreation.Config.SnapshotHistorySize`](xref:Unity.Netcode.GhostPrefabCreation.Config.SnapshotHistorySize) when creating prefabs from code) to override the history size for a single ghost prefab type. This lets you tune it independently per type. For example, a small history for numerous static ghosts, while keeping a large history for frequently-updated player characters. The value is resolved once, at bake time.
+
+* A value of `0` (the default) uses the global `GhostSystemConstants.SnapshotHistorySize` described above (including the scripting defines), so existing projects keep their current behavior.
+* Any other value is used as-is, clamped to the range [`GhostSystemConstants.MinSnapshotHistorySize`](xref:Unity.Netcode.GhostSystemConstants.MinSnapshotHistorySize) to [`GhostSystemConstants.MaxSnapshotHistorySize`](xref:Unity.Netcode.GhostSystemConstants.MaxSnapshotHistorySize) (an error is logged at bake time, and the value auto-corrected, if the authored value is outside this range).
+* The authoring inspector recommends a value per ghost, computed from its `MaxSendRate` and the configured `NetworkTickRate` assuming a worst-case ~350ms round-trip-time (refer to `GhostSystemConstants.CalculateRecommendedSnapshotHistorySize`): enough slots to retain every in-flight baseline at that RTT, plus five (the current write slot, an acked baseline, and headroom for send bursts that bypass `MaxSendRate`, such as streaming a large chunk to a joining client). A low-frequency ghost needs only a small history while an every-tick player needs a larger one.
+
 > [!NOTE]
-> Be aware that ghost chunks may not be sent to a specific connection if their entire snapshot history buffer fills up with 'in-flight' snapshots (un-acked snapshots - sent less than one round trip ago - containing this ghost chunk).
+> The resolved per-type history size is baked into the ghost prefab and folded into the ghost type hash, so the client and server must agree on it. If they don't, whether from authoring drift, or from a client and server baked with mismatched `NETCODE_SNAPSHOT_HISTORY_SIZE_*` defines (which change how the `0` default resolves), the connection will be rejected with a ghost hash mismatch, rather than silently running with differently-sized buffers.
+
+> [!NOTE]
+> Be aware that ghost chunks may not be sent to a specific connection if their entire snapshot history buffer fills up with 'in-flight' snapshots (un-acked snapshots, sent less than one round trip ago, containing this ghost chunk). Smaller history sizes saturate sooner.
 > Refer to the `PacketDumpResult_SnapshotHistorySaturated` method for debugging.
 
 ## Additional resources

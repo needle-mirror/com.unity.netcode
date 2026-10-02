@@ -181,7 +181,7 @@ namespace Unity.Netcode
     }
 
     /// <summary>
-    /// Singleton handling NetCode logging and log management.
+    /// Singleton handling Netcode logging and log management.
     /// Created in <see cref="NetDebugSystem"/>.
     /// Use <see cref="NetcodeDebugConfig"/> to configure this programmatically.
     /// </summary>
@@ -202,7 +202,7 @@ namespace Unity.Netcode
             }
         }
         /// <summary>
-        /// Use this method to retrieve the platform specific folder where the NetCode logs files
+        /// Use this method to retrieve the platform specific folder where the Netcode logs files
         /// will be stored.
         /// On Desktop it use the <see cref="UnityEngine.Application.consoleLogPath"/> is used.
         /// For mobile, the <see cref="UnityEngine.Application.persistentDataPath"/> is used.
@@ -332,7 +332,7 @@ namespace Unity.Netcode
         }
 
         /// <summary>
-        /// The available NetCode logging levels. <see cref="Notify"/> is the default. Use the
+        /// The available Netcode logging levels. <see cref="Notify"/> is the default. Use the
         /// <see cref="NetcodeDebugConfig"/> component to configure the logging level.
         /// </summary>
         public enum LogLevelType

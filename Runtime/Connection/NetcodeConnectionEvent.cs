@@ -48,7 +48,7 @@ namespace Unity.Netcode
         [GenerateTestsForBurstCompatibility]
         public FixedString128Bytes ToFixedString()
         {
-            FixedString128Bytes s = "NetCodeConnEvt[";
+            FixedString128Bytes s = "NetcodeConnEvt[";
             s.Append(Id.ToFixedString());
             s.Append(',');
             s.Append(ConnectionId.ToFixedString());

@@ -9,6 +9,7 @@ namespace Unity.Netcode.Tests
 
         public override void Awake()
         {
+            base.Awake();
             if (Ghost.IsPrefab())
                 return;
             transform.position = Vector3.zero;
@@ -20,6 +21,7 @@ namespace Unity.Netcode.Tests
             if (Ghost.IsPrefab())
                 return;
             CubeInstances--;
+            base.OnDestroy();
         }
 
         public bool BelongTo(World world)

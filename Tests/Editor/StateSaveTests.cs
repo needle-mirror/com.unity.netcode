@@ -392,37 +392,37 @@ namespace Unity.Netcode.Tests
 
         static void ValidateCompB(in TestComponentB compB, int index)
         {
-            Unity.Assertions.Assert.AreEqual(true, compB.valueBool);
-            Unity.Assertions.Assert.AreEqual((byte)index, compB.valueByte);
-            Unity.Assertions.Assert.AreEqual((sbyte)index, compB.valueSbyte);
-            Unity.Assertions.Assert.AreEqual(1.234 + index, compB.valueDouble);
-            Unity.Assertions.Assert.AreEqual(1.234f + index, compB.valueFloat);
-            Unity.Assertions.Assert.AreEqual(index, compB.valueInt);
-            Unity.Assertions.Assert.AreEqual((uint)index, compB.valueUint);
-            Unity.Assertions.Assert.AreEqual((nint)index, compB.valueNint);
-            Unity.Assertions.Assert.AreEqual((nuint)(index), compB.valueNuint);
-            Unity.Assertions.Assert.AreEqual(index, compB.valueLong);
-            Unity.Assertions.Assert.AreEqual((ulong)index, compB.valueUlong);
-            Unity.Assertions.Assert.AreEqual((short)index, compB.valueShort);
-            Unity.Assertions.Assert.AreEqual((ushort)index, compB.valueUshort);
+            UnityEngine.Assertions.Assert.AreEqual(true, compB.valueBool);
+            UnityEngine.Assertions.Assert.AreEqual((byte)index, compB.valueByte);
+            UnityEngine.Assertions.Assert.AreEqual((sbyte)index, compB.valueSbyte);
+            UnityEngine.Assertions.Assert.AreEqual(1.234 + index, compB.valueDouble);
+            UnityEngine.Assertions.Assert.AreEqual(1.234f + index, compB.valueFloat);
+            UnityEngine.Assertions.Assert.AreEqual(index, compB.valueInt);
+            UnityEngine.Assertions.Assert.AreEqual((uint)index, compB.valueUint);
+            UnityEngine.Assertions.Assert.AreEqual((nint)index, compB.valueNint);
+            UnityEngine.Assertions.Assert.AreEqual((nuint)(index), compB.valueNuint);
+            UnityEngine.Assertions.Assert.AreEqual(index, compB.valueLong);
+            UnityEngine.Assertions.Assert.AreEqual((ulong)index, compB.valueUlong);
+            UnityEngine.Assertions.Assert.AreEqual((short)index, compB.valueShort);
+            UnityEngine.Assertions.Assert.AreEqual((ushort)index, compB.valueUshort);
         }
 
         static void ValidateBufferB(in TestBufferB compB, int index, int bufIndex)
         {
             int value = index + bufIndex;
-            Unity.Assertions.Assert.AreEqual(true, compB.valueBool);
-            Unity.Assertions.Assert.AreEqual((byte)value, compB.valueByte);
-            Unity.Assertions.Assert.AreEqual((sbyte)value, compB.valueSbyte);
-            Unity.Assertions.Assert.AreApproximatelyEqual(1.234f + value, (float)compB.valueDouble);
-            Unity.Assertions.Assert.AreApproximatelyEqual(1.234f + value, compB.valueFloat);
-            Unity.Assertions.Assert.AreEqual(value, compB.valueInt);
-            Unity.Assertions.Assert.AreEqual((uint)value, compB.valueUint);
-            Unity.Assertions.Assert.AreEqual((nint)value, compB.valueNint);
-            Unity.Assertions.Assert.AreEqual((nuint)(value), compB.valueNuint);
-            Unity.Assertions.Assert.AreEqual(value, compB.valueLong);
-            Unity.Assertions.Assert.AreEqual((ulong)value, compB.valueUlong);
-            Unity.Assertions.Assert.AreEqual((short)value, compB.valueShort);
-            Unity.Assertions.Assert.AreEqual((ushort)value, compB.valueUshort);
+            UnityEngine.Assertions.Assert.AreEqual(true, compB.valueBool);
+            UnityEngine.Assertions.Assert.AreEqual((byte)value, compB.valueByte);
+            UnityEngine.Assertions.Assert.AreEqual((sbyte)value, compB.valueSbyte);
+            UnityEngine.Assertions.Assert.AreApproximatelyEqual(1.234f + value, (float)compB.valueDouble);
+            UnityEngine.Assertions.Assert.AreApproximatelyEqual(1.234f + value, compB.valueFloat);
+            UnityEngine.Assertions.Assert.AreEqual(value, compB.valueInt);
+            UnityEngine.Assertions.Assert.AreEqual((uint)value, compB.valueUint);
+            UnityEngine.Assertions.Assert.AreEqual((nint)value, compB.valueNint);
+            UnityEngine.Assertions.Assert.AreEqual((nuint)(value), compB.valueNuint);
+            UnityEngine.Assertions.Assert.AreEqual(value, compB.valueLong);
+            UnityEngine.Assertions.Assert.AreEqual((ulong)value, compB.valueUlong);
+            UnityEngine.Assertions.Assert.AreEqual((short)value, compB.valueShort);
+            UnityEngine.Assertions.Assert.AreEqual((ushort)value, compB.valueUshort);
         }
 
         [BurstDiscard]
@@ -445,7 +445,7 @@ namespace Unity.Netcode.Tests
             {
                 expectedTypesFound.Clear();
 
-                Unity.Assertions.Assert.AreEqual(expectedTypes.Length, entry.types.Length, "types count in state save mismatch");
+                UnityEngine.Assertions.Assert.AreEqual(expectedTypes.Length, entry.types.Length, "types count in state save mismatch");
                 foreach (var compData in entry)
                 {
                     var componentType = compData.Type;
@@ -461,12 +461,12 @@ namespace Unity.Netcode.Tests
                         }
                     }
 
-                    Unity.Assertions.Assert.IsTrue(removed, $"All entries in the state save should contain all the expected types.");
+                    UnityEngine.Assertions.Assert.IsTrue(removed, $"All entries in the state save should contain all the expected types.");
 
                     if (componentType == ComponentType.ReadOnly<TestComponentA>())
                     {
                         compData.ToConcrete(out TestComponentA compA);
-                        Unity.Assertions.Assert.AreEqual(iterationCount * 2, compA.value);
+                        UnityEngine.Assertions.Assert.AreEqual(iterationCount * 2, compA.value);
                     }
 
                     if (componentType == ComponentType.ReadOnly<TestComponentB>())
@@ -477,7 +477,7 @@ namespace Unity.Netcode.Tests
 
                     if (componentType == ComponentType.ReadOnly<TestEnablebleComponent>())
                     {
-                        Unity.Assertions.Assert.AreEqual(iterationCount % 2 == 0, compData.Enabled);
+                        UnityEngine.Assertions.Assert.AreEqual(iterationCount % 2 == 0, compData.Enabled);
                     }
 
                     if (componentType == ComponentType.ReadOnly<TestBufferA>())
@@ -485,8 +485,8 @@ namespace Unity.Netcode.Tests
                         var bufA = new NativeList<TestBufferA>(compData.Length, Allocator.Temp);
                         compData.ToConcrete(ref bufA);
                         for (int i = 0; i < bufA.Length; ++i)
-                            Unity.Assertions.Assert.AreEqual(iterationCount * 2 + i, bufA[i].value);
-                        Unity.Assertions.Assert.AreEqual(iterationCount % 2 == 0, compData.Enabled);
+                            UnityEngine.Assertions.Assert.AreEqual(iterationCount * 2 + i, bufA[i].value);
+                        UnityEngine.Assertions.Assert.AreEqual(iterationCount % 2 == 0, compData.Enabled);
                     }
 
                     if (componentType == ComponentType.ReadOnly<TestBufferB>())
@@ -498,14 +498,14 @@ namespace Unity.Netcode.Tests
                     }
                 }
 
-                Unity.Assertions.Assert.IsTrue(expectedTypesFound.CountBits( 0, expectedTypesFound.Length ) == expectedTypesFound.Length, $"Not all of the expected components were found in the entry in the state save." );
+                UnityEngine.Assertions.Assert.IsTrue(expectedTypesFound.CountBits( 0, expectedTypesFound.Length ) == expectedTypesFound.Length, $"Not all of the expected components were found in the entry in the state save." );
 
                 entry.types.Dispose(); // Editor should crash if this actually tries to dispose the main allocation. The editor not crashing means we pass :)
                 iterationCount++;
             }
 
             expectedTypesFound.Dispose();
-            Unity.Assertions.Assert.AreEqual(count, iterationCount, "state save entry count mismatch");
+            UnityEngine.Assertions.Assert.AreEqual(count, iterationCount, "state save entry count mismatch");
         }
 
         void SimpleStateSave(BehaviourTestCreateStateSaveSystem system, Entity singletonEntity)
@@ -902,7 +902,7 @@ namespace Unity.Netcode.Tests
                     ref SystemState s = ref system.CheckedStateRef;
                     stateSave = new WorldStateSave(Allocator.Temp).WithRequiredTypes(requiredTypesToSave).WithOptionalTypes(optionalTypes).Initialize(ref s);
                 });
-                Unity.Assertions.Assert.IsFalse(stateSave.Initialized);
+                UnityEngine.Assertions.Assert.IsFalse(stateSave.Initialized);
 
                 // Test having no required or optional types throws an error
                 Assert.Throws<ArgumentException>(() =>
@@ -910,7 +910,7 @@ namespace Unity.Netcode.Tests
                     ref SystemState s = ref system.CheckedStateRef;
                     stateSave = new WorldStateSave(Allocator.Temp).Initialize(ref s);
                 });
-                Unity.Assertions.Assert.IsFalse(stateSave.Initialized);
+                UnityEngine.Assertions.Assert.IsFalse(stateSave.Initialized);
 
                 optionalTypes = new NativeHashSet<ComponentType>(0, Allocator.Temp); // fix the issue for the next step
 

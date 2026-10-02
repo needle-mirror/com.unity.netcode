@@ -6,12 +6,21 @@
     xsi:noNamespaceSchemaLocation="../../../../../UIElementsSchema/UIElements.xsd">
     <Style src="project://database/Packages/com.unity.netcode/Editor/Tracing/UI/Stylesheets/tracing-toolbar.uss"/>
 
-    <engine:VisualElement class="tracing-toolbar__container">
-        <toolbar:TracingTargetFilter />
+    <engine:VisualElement class="tracing-toolbar__container tracing-toolbar__container--panel">
+        <engine:Button name="panel-toggle" class="tracing-toolbar__panel-toggle" tooltip="Show or hide the filter options panel."/>
+        <engine:VisualElement class="tracing-toolbar__panel-toggle-separator"/>
+        <engine:Button name="tracing-target-summary" class="tracing-toolbar__target-summary">
+            <engine:Label text="Targets:" class="tracing-toolbar__target-summary__text"/>
+            <engine:Label name="target-summary-system-count" text="0" class="tracing-toolbar__target-summary__text tracing-toolbar__target-summary__count"/>
+            <engine:VisualElement class="tracing-toolbar__icon__system tracing-toolbar__target-summary__icon"/>
+            <engine:Label text="and" class="tracing-toolbar__target-summary__text"/>
+            <engine:Label name="target-summary-component-count" text="0" class="tracing-toolbar__target-summary__text tracing-toolbar__target-summary__count"/>
+            <engine:VisualElement class="tracing-toolbar__icon__component tracing-toolbar__target-summary__icon"/>
+        </engine:Button>
     </engine:VisualElement>
 
     <engine:VisualElement class="tracing-toolbar__container tracing-toolbar__container">
-        <engine:Button name="record-button" class="tracing-toolbar__icon tracing-toolbar__icon__record--off" tooltip="Record tracing information"/>
+        <engine:Button name="record-button" class="tracing-toolbar__icon tracing-toolbar__icon__record--off" tooltip="Record tracing information."/>
     </engine:VisualElement>
 
     <toolbar:PlaybackControls />

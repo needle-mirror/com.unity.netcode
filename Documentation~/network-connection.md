@@ -42,7 +42,9 @@ When commands are produced, they're first queued into the outgoing buffer, which
 
 ## Connection flow
 
-When your game starts, `ClientServerBootstrap` creates the worlds (client and server worlds, or a single host world in [single-world host mode](single-world-host-mode.md)) and, by default, connects them automatically: `ClientServerBootstrap.AutoConnectPort` defaults to 7979, so the server starts listening on that port and the client connects to it. If you want to decide how and when the server and client open their communication channel, disable auto connection by setting `AutoConnectPort` to 0 in a custom bootstrap or by disabling bootstrapping in your NetcodeConfig (Project Settings/Multiplayer/Netcode Config).
+When your application starts, `ClientServerBootstrap` creates the worlds (client and server worlds, or a single host world in [single-world host mode](single-world-host-mode.md)) and, by default, connects them automatically: `ClientServerBootstrap.AutoConnectPort` defaults to 7979, so the server starts listening on that port and the client connects to it.
+
+If you want to decide how and when the server and client open their communication channel, disable auto connection by setting `AutoConnectPort` to 0 in a custom bootstrap. You can also disable bootstrapping altogether: project-wide in your `NetcodeConfig` asset (**Edit** > **Project Settings** > **Multiplayer**), or for a single scene with the [`OverrideAutomaticNetcodeBootstrap`](xref:Unity.Netcode.OverrideAutomaticNetcodeBootstrap) component. For more information, refer to [Override bootstrapping for a single scene](client-server-worlds.md#override-bootstrapping-for-a-single-scene).
 
 There are a number of different options:
 
@@ -77,6 +79,12 @@ The `AutoConnectPort` defaults to 7979, so auto connection is enabled out of the
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/network-connection.cs#AutoConnectPort)]
 
 The server starts listening at the wildcard address (`DefaultListenAddress`:`AutoConnectPort`). The `DefaultListenAddress` is by default set to `NetworkEndpoint.AnyIpv4`. The client starts connecting to server address (`DefaultConnectAddress`:`AutoConnectPort`). The `DefaultConnectAddress` is by default set to `NetworkEndpoint.LoopbackIpv4`. A [single-world host](single-world-host-mode.md) world only auto-listens (at `DefaultListenAddress`:`AutoConnectPort`), as there's no local client connection to establish.
+
+Auto connect is enabled by default so that a new project connects with no setup, and it targets one fixed endpoint that your project knows before it creates any worlds. This suits local development and connecting to a dedicated server at a known address.
+
+Most projects need to change this default. As soon as your application has a main menu, or any other screen where the player chooses whether to host or join, the endpoint isn't known until the player makes that choice. Set `AutoConnectPort` to 0 and establish the connection yourself instead. For more information, refer to [Manually listen or connect](#manually-listen-or-connect). The same applies if your project uses Unity Lobby, Unity Relay, or [host migration](host-migration/host-migration.md). For the host migration case, refer to [Disable auto connect](host-migration/host-migration-requirements.md#disable-auto-connect).
+
+To control when Unity creates the worlds as well as when they connect, disable bootstrapping entirely rather than only disabling auto connect. For more information, refer to [Customize the bootstrapping flow](client-server-worlds.md#customize-the-bootstrapping-flow).
 
 > [!NOTE]
 > In the Editor, the [PlayMode tool](testing/playmode-tool.md) allows you to override both the `AutoConnectAddress` and `AutoConnectPort` fields. However, when `AutoConnectPort` is set to 0, the PlayMode Tool's override functionality won't be used. The intent is then you need to manually trigger connection.

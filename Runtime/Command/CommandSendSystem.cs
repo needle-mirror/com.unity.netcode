@@ -261,7 +261,7 @@ namespace Unity.Netcode
                 writer.WriteByte((byte)(inputTargetTickFraction < 1f ? 0 : 1));
                 writer.WriteUInt(inputTargetTick.SerializedData);
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
-                Assertions.Assert.AreEqual(writer.Length, k_CommandHeadersBytes);
+                UnityEngine.Assertions.Assert.AreEqual(writer.Length, k_CommandHeadersBytes);
 #endif
                 writer.WriteBytesUnsafe((byte*)rpcData.GetUnsafeReadOnlyPtr(), rpcData.Length);
                 rpcData.Clear();

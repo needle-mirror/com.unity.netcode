@@ -437,7 +437,6 @@ namespace Unity.Netcode.Tests
             OnlyOneChange,
         }
 
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
         // TODO: Really we should add test coverage to ensure we're actually hitting the MaxSendRate condition of `GhostSendSystem.GatherGhostChunks`,
         // but that requires better analytics.
         [Test(Description = "MaxSendRate lowers the snapshot send rate - except when structural changes occur to the chunk - so this test ensures that structural changes trigger early resends.")]
@@ -450,6 +449,8 @@ namespace Unity.Netcode.Tests
             var ghostGameObject = new GameObject($"SmallGhost_MaxSendRate_{maxSendRate}");
             var config = ghostGameObject.AddComponent<GhostAuthoringComponent>();
             config.MaxSendRate = (byte)maxSendRate;
+            // Pin history to max; the NETCODE_SNAPSHOT_HISTORY_SIZE_* defines would otherwise shift the send cadence.
+            config.SnapshotHistorySize = GhostSystemConstants.MaxSnapshotHistorySize;
             // Use predicted to always get latest values:
             config.SupportedGhostModes = GhostModeMask.Predicted;
             config.OptimizationMode = optMode;
@@ -507,6 +508,7 @@ namespace Unity.Netcode.Tests
             var ghostGameObject = new GameObject($"Ghost_MaxSendRate_{maxSendRate}");
             var config = ghostGameObject.AddComponent<GhostAuthoringComponent>();
             config.MaxSendRate = (byte)maxSendRate;
+            config.SnapshotHistorySize = GhostSystemConstants.MaxSnapshotHistorySize;
             // Use predicted to always get latest values:
             config.SupportedGhostModes = GhostModeMask.Predicted;
             config.OptimizationMode = optMode;
@@ -594,7 +596,6 @@ namespace Unity.Netcode.Tests
                 }
             }
         }
-#endif
 
         [Test]
         public void GhostValuesAreSerialized_WithPacketDumpsEnabled()
@@ -1046,10 +1047,72 @@ namespace Unity.Netcode.Tests
             for(int i = 0; i < 24; i++)
                 testWorld.Tick();
     #if NETCODE_DEBUG
-            LogAssert.Expect(LogType.Warning, new Regex(@"PERFORMANCE\: Snapshot history is saturated for ghost chunk:(\d*), ghostType\:0, 4\/6 in\-flight \(TSLR\:15\<\=16\), sent anyway\:(True|False)\!"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"PERFORMANCE\: Snapshot history is saturated for ghost chunk:(\d*), ghostType\:0, 4\/6 already in\-flight \(TSLR\:15\<\=16\), sent anyway\:(True|False)\!"));
     #endif
         }
 #endif
+
+        [Test(Description = "BaseGhostSettings.SnapshotHistorySize defaults.")]
+        public void SnapshotHistorySize_ResolvesToSupportedRange()
+        {
+            var min = GhostSystemConstants.MinSnapshotHistorySize;
+            var max = GhostSystemConstants.MaxSnapshotHistorySize;
+
+            // 0 means "use the global (define-driven) default".
+            Assert.AreEqual(GhostSystemConstants.SnapshotHistorySize, GhostSystemConstants.ResolveSnapshotHistorySize(0));
+
+            // Below-range values clamp up to Min; this is the corrected value the bake-time auto-correct logs and stores.
+            Assert.AreEqual(min, GhostSystemConstants.ResolveSnapshotHistorySize(1));
+            Assert.AreEqual(min, GhostSystemConstants.ResolveSnapshotHistorySize((byte)(min - 1)));
+
+            // Above-range values clamp down to Max.
+            Assert.AreEqual(max, GhostSystemConstants.ResolveSnapshotHistorySize((byte)(max + 1)));
+            Assert.AreEqual(max, GhostSystemConstants.ResolveSnapshotHistorySize(byte.MaxValue));
+
+            // Boundaries and in-range values pass through untouched.
+            Assert.AreEqual(min, GhostSystemConstants.ResolveSnapshotHistorySize((byte)min));
+            Assert.AreEqual(max, GhostSystemConstants.ResolveSnapshotHistorySize((byte)max));
+            Assert.AreEqual(6, GhostSystemConstants.ResolveSnapshotHistorySize(6));
+
+            // The recommendation honours the same rails: a send-every-tick ghost wants more history than a rarely-sent one.
+            var tickRate = new ClientServerTickRate { NetworkTickRate = 60 };
+            tickRate.ResolveDefaults();
+            var everyTick = GhostSystemConstants.CalculateRecommendedSnapshotHistorySize(0, tickRate);
+            var rarelySent = GhostSystemConstants.CalculateRecommendedSnapshotHistorySize(1, tickRate);
+            Assert.That(everyTick, Is.InRange(min, max));
+            Assert.That(rarelySent, Is.InRange(min, max));
+            Assert.Greater(everyTick, rarelySent);
+        }
+
+        [Test(Description = "A ghost authored with a reduced per-type SnapshotHistorySize bakes that size into the collection identically on server and client, and still replicates correctly, regardless of whether or not NETCODE_SNAPSHOT_HISTORY_SIZE_* is defined.")]
+        public void SnapshotHistorySize_AuthoredPerType_IsBakedAndReplicates([Values(0, 3, 5)]byte authoredHistorySize)
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.SetTestLatencyProfile(NetCodeTestLatencyProfile.RTT16ms_PL5);
+            testWorld.Bootstrap(true);
+            var ghostGameObject = new GameObject();
+            ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new GhostValueSerializerConverter();
+            ghostGameObject.AddComponent<GhostAuthoringComponent>().SnapshotHistorySize = authoredHistorySize;
+            Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
+            testWorld.CreateWorlds(true, 1);
+
+            testWorld.Connect(maxSteps:16);
+            testWorld.GoInGame();
+            var serverEntity = testWorld.SpawnOnServer(ghostGameObject);
+            SetGhostValuesOnServer(testWorld.ServerWorld, serverEntity, 42);
+            testWorld.TickUntilClientsHaveAllGhosts();
+
+            var expectedHistorySize = GhostSystemConstants.ResolveSnapshotHistorySize(authoredHistorySize);
+            Assert.AreEqual(expectedHistorySize, GetBakedHistorySize(testWorld.ServerWorld));
+            Assert.AreEqual(expectedHistorySize, GetBakedHistorySize(testWorld.ClientWorlds[0]));
+
+            VerifyGhostValues(testWorld);
+            int GetBakedHistorySize(World world)
+                => testWorld.GetSingletonBuffer<GhostCollectionPrefabSerializer>(world)[0].SnapshotHistorySize;
+
+            if (authoredHistorySize != 0 && authoredHistorySize < GhostSystemConstants.MinSnapshotHistorySize)
+                LogAssert.Expect(LogType.Error, new Regex($@"SnapshotHistorySize of {authoredHistorySize}, outside the supported range \[{GhostSystemConstants.MinSnapshotHistorySize}, {GhostSystemConstants.MaxSnapshotHistorySize}\]; auto-corrected to {GhostSystemConstants.MinSnapshotHistorySize}"));
+        }
 
         [Test(Description =
             "This test was implemented due to the fact that we did not have any test coverage where a client was" +

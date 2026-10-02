@@ -14,7 +14,7 @@ namespace Unity.Netcode.Editor.Tracing
 {
     /// <summary>
     /// Editor window to pick ECS systems and components for tracing. The selection lives in
-    /// <see cref="TracingTargetSelection"/>, the column value filters in <see cref="TracingColumnFilters"/>;
+    /// <see cref="TracingTargetStore"/>, the column value filters in <see cref="TracingColumnFilters"/>;
     /// this class owns the widgets and the displayed-row pipeline (tab, search, column filters, sort).
     /// </summary>
     internal class SelectTracingTargetWindow : EditorWindow
@@ -29,14 +29,16 @@ namespace Unity.Netcode.Editor.Tracing
 
         internal readonly struct ListEntry
         {
-            public readonly Type Type;
+            public readonly TracingTargetId Id;
             public readonly TracingTargetKind Kind;
             public readonly ComponentDataShapeKind ComponentShape;
 
-            public ListEntry(Type type, TracingTargetKind kind, ComponentDataShapeKind componentShape = ComponentDataShapeKind.NotApplicable)
+            public Type Type => Id.Type;
+
+            public ListEntry(Type type, ComponentDataShapeKind componentShape = ComponentDataShapeKind.NotApplicable)
             {
-                Type = type;
-                Kind = kind;
+                Id = TracingTargetId.Of(type);
+                Kind = Id.Kind;
                 ComponentShape = componentShape;
             }
         }
@@ -90,13 +92,6 @@ namespace Unity.Netcode.Editor.Tracing
             + "Click to open the Netcode Tracing overlay in the Scene view.";
         const int k_ComponentFilterToggleRequiredIndex = 0;
 
-        [SerializeField]
-        StyleSheet m_StyleSheet;
-        [SerializeField]
-        StyleSheet m_VariablesDarkSheet;
-        [SerializeField]
-        StyleSheet m_VariablesLightSheet;
-
         static readonly TabKind[] k_TabOrder =
         {
             TabKind.All,
@@ -128,13 +123,11 @@ namespace Unity.Netcode.Editor.Tracing
         readonly Vector2[] m_TracingTargetTabScrollOffsets = new Vector2[k_TabOrder.Length];
         string m_Search = string.Empty;
         readonly HashSet<Type> m_SystemTypeSet = new();
-        readonly Dictionary<string, Type> m_TypeByKey = new(StringComparer.Ordinal);
         readonly List<ListEntry> m_DisplayEntries = new();
         /// <summary>Distinct, FullName-sorted union of <see cref="m_SystemTypes"/> and <see cref="m_ComponentTypes"/>. Rebuilt by <see cref="RebuildCaches"/>.</summary>
         readonly List<Type> m_AllTypes = new();
         readonly List<Type> m_ScratchFilterList = new();
 
-        readonly TracingTargetSelection m_Selection = new();
         readonly TracingColumnFilters m_ColumnFilters = new();
         readonly Dictionary<Type, ComponentDataShapeKind> m_ComponentShapeByType = new();
 
@@ -149,7 +142,6 @@ namespace Unity.Netcode.Editor.Tracing
 
         internal IReadOnlyList<ListEntry> DisplayEntries => m_DisplayEntries;
         internal MultiColumnTreeView TracingTreeView => m_TreeView;
-        internal TracingTargetSelection Selection => m_Selection;
         internal TracingColumnFilters ColumnFilters => m_ColumnFilters;
 
         internal static void ShowWindow()
@@ -176,19 +168,29 @@ namespace Unity.Netcode.Editor.Tracing
             {
                 m_TreeView.columnSortingChanged -= OnTracingTreeColumnSortingChanged;
             }
+
+            TracingTargetStore.Changed -= OnTargetsChanged;
         }
 
         public void CreateGUI()
         {
-            LoadStylesheets();
+            TracingWindow.ApplyStyleSheets(rootVisualElement);
 
             rootVisualElement.AddToClassList(k_UssClassTracingSelectTargetWindowRoot);
 
             RebuildCaches();
-            m_Selection.Load(TryResolveType);
+            m_ColumnFilters.LoadFromSettings();
+            var savedTab = TracingToolUserSettings.instance.TargetSelectionTab;
+            if ((uint)savedTab < (uint)k_TabOrder.Length)
+            {
+                m_ActiveTab = (TabKind)savedTab;
+            }
+
             // CreateGUI re-runs on the same instance when the backing panel is recreated (dock/maximize).
             m_ColumnFilters.Changed -= OnColumnFilterChanged;
             m_ColumnFilters.Changed += OnColumnFilterChanged;
+            TracingTargetStore.Changed -= OnTargetsChanged;
+            TracingTargetStore.Changed += OnTargetsChanged;
 
             BuildSearchRow();
             BuildTabView();
@@ -196,13 +198,11 @@ namespace Unity.Netcode.Editor.Tracing
             BuildStatusLabel();
 
             RefreshDisplay();
-        }
 
-        void LoadStylesheets()
-        {
-            rootVisualElement.styleSheets.Add(m_StyleSheet);
-            var ussVariables = EditorGUIUtility.isProSkin ? m_VariablesDarkSheet : m_VariablesLightSheet;
-            rootVisualElement.styleSheets.Add(ussVariables);
+            if (m_ActiveTab != TabKind.All)
+            {
+                m_TabView.activeTab = m_Tabs[(int)m_ActiveTab];
+            }
         }
 
         void BuildTabView()
@@ -259,6 +259,7 @@ namespace Unity.Netcode.Editor.Tracing
             if (newTab?.userData is TabKind k)
             {
                 m_ActiveTab = k;
+                TracingToolUserSettings.instance.TargetSelectionTab = (int)k;
                 RefreshDisplay();
                 ScheduleRestoreTracingTargetTabScrollOffset(k);
             }
@@ -326,7 +327,7 @@ namespace Unity.Netcode.Editor.Tracing
             var allDisplayedSelected = true;
             foreach (var e in m_DisplayEntries)
             {
-                if (!m_Selection.IsSelected(e.Type))
+                if (!TracingTargetStore.IsSelected(e.Type))
                 {
                     allDisplayedSelected = false;
                     break;
@@ -334,7 +335,6 @@ namespace Unity.Netcode.Editor.Tracing
             }
 
             ApplySelectAllDisplayed(!allDisplayedSelected);
-            RefreshAfterSelectionChange();
             evt.StopImmediatePropagation();
         }
 
@@ -343,7 +343,7 @@ namespace Unity.Netcode.Editor.Tracing
             var selectedCount = 0;
             foreach (var e in m_DisplayEntries)
             {
-                if (m_Selection.IsSelected(e.Type))
+                if (TracingTargetStore.IsSelected(e.Type))
                 {
                     selectedCount++;
                 }
@@ -361,12 +361,13 @@ namespace Unity.Netcode.Editor.Tracing
                 return;
             }
 
+            m_ScratchFilterList.Clear();
             foreach (var entry in m_DisplayEntries)
             {
-                m_Selection.Update(entry.Type, entry.Kind, select);
+                m_ScratchFilterList.Add(entry.Type);
             }
 
-            m_Selection.Save();
+            TracingTargetStore.SetSelected(m_ScratchFilterList, select);
         }
 
         void BuildTracingMultiColumnTreeView()
@@ -607,7 +608,7 @@ namespace Unity.Netcode.Editor.Tracing
                 return;
             }
 
-            var required = m_Selection.GetComponentRequired(entry.Type);
+            var required = TracingTargetStore.IsRequired(entry.Type);
             var state = ToggleButtonGroupState.CreateFromOptions(new List<bool> { required, !required });
             group.SetValueWithoutNotify(state);
         }
@@ -633,20 +634,7 @@ namespace Unity.Netcode.Editor.Tracing
             }
 
             var required = active[0] == k_ComponentFilterToggleRequiredIndex;
-            m_Selection.SetComponentRequired(entry.Type, required);
-        }
-
-        /// <summary>For Edit Mode tests: updates the persisted component requirement when the type is selected for tracing.</summary>
-        internal void SetComponentTracingRequirement(Type componentType, bool required)
-        {
-            if (componentType == null || !m_Selection.IsSelected(componentType))
-            {
-                return;
-            }
-
-            // Selected system types are rejected by SetComponentRequired itself.
-            m_Selection.SetComponentRequired(componentType, required);
-            m_TreeView?.RefreshItems();
+            TracingTargetStore.SetRequired(entry.Type, required);
         }
 
         static Label MakeTracingTypedCellLabel(string elementName)
@@ -696,7 +684,7 @@ namespace Unity.Netcode.Editor.Tracing
             toggle.userData = index;
             if (TryGetDisplayedEntry(index, out var entry))
             {
-                toggle.SetValueWithoutNotify(m_Selection.IsSelected(entry.Type));
+                toggle.SetValueWithoutNotify(TracingTargetStore.IsSelected(entry.Type));
             }
         }
 
@@ -725,7 +713,7 @@ namespace Unity.Netcode.Editor.Tracing
                 kindIcon.tooltip = string.Empty;
             }
 
-            label.text = entry.Type.Name;
+            label.text = entry.Id.DisplayName;
         }
 
         void BindTracingTextCell(VisualElement element, string columnName, int index)
@@ -926,7 +914,7 @@ namespace Unity.Netcode.Editor.Tracing
         string FormatColumnText(string columnName, ListEntry entry) =>
             columnName switch
             {
-                k_ColumnTracingName => entry.Type.Name,
+                k_ColumnTracingName => entry.Id.DisplayName,
                 k_ColumnTracingWorld => entry.Kind == TracingTargetKind.System
                     ? TracingTargetTypes.WorldDisplayText(entry.Type)
                     : k_ColumnFilterNoValue,
@@ -943,7 +931,7 @@ namespace Unity.Netcode.Editor.Tracing
                 // Systems sort below every component value in the Filtering Options column.
                 k_ColumnTracingFilteringOptions => entry.Kind != TracingTargetKind.Component
                     ? "\uFFFF"
-                    : m_Selection.GetComponentRequired(entry.Type) ? "Required" : "Optional",
+                    : TracingTargetStore.IsRequired(entry.Type) ? "Required" : "Optional",
                 _ => string.Empty
             };
 
@@ -1102,15 +1090,17 @@ namespace Unity.Netcode.Editor.Tracing
                 return;
             }
 
-            SetSelected(entry.Type, entry.Kind, evt.newValue);
-            RefreshAfterSelectionChange();
+            TracingTargetStore.SetSelected(entry.Type, evt.newValue);
         }
 
-        internal void SetSelected(Type type, TracingTargetKind kind, bool selected) =>
-            m_Selection.SetSelected(type, kind, selected);
-
-        void RefreshAfterSelectionChange()
+        void OnTargetsChanged(TracingTargetChanges change)
         {
+            const TracingTargetChanges shown = TracingTargetChanges.Selection | TracingTargetChanges.Requirement;
+            if ((change & shown) == 0 || m_TreeView == null)
+            {
+                return;
+            }
+
             RefreshTabLabels();
             RefreshHeaderSelectAllToggleState();
             if (m_ActiveTab == TabKind.Selected)
@@ -1149,7 +1139,7 @@ namespace Unity.Netcode.Editor.Tracing
                     TabKind.All => $"All ({m_AllTypes.Count})",
                     TabKind.Systems => $"Systems ({m_SystemTypes.Count})",
                     TabKind.Components => $"Components ({m_ComponentTypes.Count})",
-                    TabKind.Selected => $"Selected ({m_Selection.Count})",
+                    TabKind.Selected => $"Selected ({TracingTargetStore.GetSelectedCount()})",
                     _ => kind.ToString()
                 };
             }
@@ -1157,7 +1147,7 @@ namespace Unity.Netcode.Editor.Tracing
 
         void RefreshStatusLabel()
         {
-            m_Selection.CountByKind(out var selectedSystems, out var selectedComponents);
+            TracingTargetStore.CountSelected(out var selectedSystems, out var selectedComponents);
 
             // Mirror the shown/total fraction next to the selection counts only while the column filters
             // actually hide at least one row; enabled filters that hide nothing keep the plain text.
@@ -1190,8 +1180,7 @@ namespace Unity.Netcode.Editor.Tracing
                             continue;
                         }
 
-                        var kind = m_SystemTypeSet.Contains(type) ? TracingTargetKind.System : TracingTargetKind.Component;
-                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(type, kind, ResolveComponentShapeForEntry(kind, type)));
+                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(type, ResolveComponentDataShape(type)));
                     }
 
                     break;
@@ -1200,7 +1189,7 @@ namespace Unity.Netcode.Editor.Tracing
                     FilterTypesBySearch(m_SystemTypes, m_ScratchFilterList);
                     for (var i = 0; i < m_ScratchFilterList.Count; i++)
                     {
-                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(m_ScratchFilterList[i], TracingTargetKind.System));
+                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(m_ScratchFilterList[i]));
                     }
 
                     break;
@@ -1210,20 +1199,21 @@ namespace Unity.Netcode.Editor.Tracing
                     for (var i = 0; i < m_ScratchFilterList.Count; i++)
                     {
                         var t = m_ScratchFilterList[i];
-                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(t, TracingTargetKind.Component, ResolveComponentDataShape(t)));
+                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(t, ResolveComponentDataShape(t)));
                     }
 
                     break;
 
                 case TabKind.Selected:
-                    foreach (var key in m_Selection.SelectedOrder)
+                    foreach (var target in TracingTargetStore.Targets)
                     {
-                        if (!TryResolveType(key, out var type, out var kind) || !PassesSearch(type))
+                        var type = target.Id.Type;
+                        if (!target.Selected || !PassesSearch(type))
                         {
                             continue;
                         }
 
-                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(type, kind, ResolveComponentShapeForEntry(kind, type)));
+                        m_DisplayEntriesUnsortedCache.Add(new ListEntry(type, ResolveComponentDataShape(type)));
                     }
 
                     break;
@@ -1309,30 +1299,6 @@ namespace Unity.Netcode.Editor.Tracing
             }
         }
 
-        bool TryResolveType(string key, out Type type, out TracingTargetKind kind)
-        {
-            type = null;
-            kind = default;
-            if (m_TypeByKey.TryGetValue(key, out var t))
-            {
-                type = t;
-                kind = m_SystemTypeSet.Contains(t) ? TracingTargetKind.System : TracingTargetKind.Component;
-                return true;
-            }
-
-            var loaded = Type.GetType(key);
-            if (loaded == null)
-            {
-                return false;
-            }
-
-            type = loaded;
-            kind = TracingTargetTypes.IsTracingEcsSystemType(loaded)
-                ? TracingTargetKind.System
-                : TracingTargetKind.Component;
-            return true;
-        }
-
         static void SortTypesByFullName(List<Type> types)
         {
             types.Sort(static (a, b) => StringComparer.Ordinal.Compare(a?.FullName, b?.FullName));
@@ -1375,38 +1341,14 @@ namespace Unity.Netcode.Editor.Tracing
             m_SystemTypeSet.Clear();
             m_SystemTypeSet.UnionWith(m_SystemTypes);
 
-            TypeManager.Initialize();
+            var registeredComponents = new HashSet<Type>();
+            TracingTargetTypes.CollectRegisteredComponentTypes(registeredComponents);
             m_ComponentTypes.Clear();
-            var componentSeen = new HashSet<Type>();
-            foreach (var typeInfo in TypeManager.GetAllTypes())
-            {
-                if (typeInfo.Type == null)
-                {
-                    continue;
-                }
-
-                if (typeInfo.Category != TypeManager.TypeCategory.ComponentData)
-                {
-                    continue;
-                }
-
-                if (typeInfo.Type.IsAbstract)
-                {
-                    continue;
-                }
-
-                if (!componentSeen.Add(typeInfo.Type))
-                {
-                    continue;
-                }
-
-                m_ComponentTypes.Add(typeInfo.Type);
-            }
+            m_ComponentTypes.AddRange(registeredComponents);
 
             SortTypesByFullName(m_ComponentTypes);
             RebuildAllTypesCache();
             RebuildComponentShapeCache();
-            RebuildTypeKeyIndex();
         }
 
         /// <summary>
@@ -1439,24 +1381,8 @@ namespace Unity.Netcode.Editor.Tracing
             }
         }
 
+        // Systems fall through to GetComponentDataShape, which reports NotApplicable for non-components.
         ComponentDataShapeKind ResolveComponentDataShape(Type type) =>
             m_ComponentShapeByType.TryGetValue(type, out var shape) ? shape : TracingTargetTypes.GetComponentDataShape(type);
-
-        ComponentDataShapeKind ResolveComponentShapeForEntry(TracingTargetKind kind, Type type) =>
-            kind == TracingTargetKind.Component ? ResolveComponentDataShape(type) : ComponentDataShapeKind.NotApplicable;
-
-        void RebuildTypeKeyIndex()
-        {
-            m_TypeByKey.Clear();
-            foreach (var t in m_SystemTypes)
-            {
-                m_TypeByKey[TracingTargetTypes.TypeKey(t)] = t;
-            }
-
-            foreach (var t in m_ComponentTypes)
-            {
-                m_TypeByKey[TracingTargetTypes.TypeKey(t)] = t;
-            }
-        }
     }
 }

@@ -184,26 +184,25 @@ namespace Unity.Netcode.Tests
             return clientEntities;
         }
 
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-        //Validate that client dynamic snapshot data as the content layout has we expect
-        // This raw-layout walk hardcodes the default snapshot history size (32 slots, 128-byte header) and does not hold at a reduced history size.
+        //Validate that client dynamic snapshot data as the content layout has we expect, for the given per-ghost-type snapshot history size.
         public static void ValidateMultiBufferSnapshotDataContents(in DynamicBuffer<SnapshotDynamicDataBuffer> dynamicBuffer,
-            int structBufLen, int b1, int byteBufLen, int b2)
+            int structBufLen, int b1, int byteBufLen, int b2, int snapshotHistorySize)
         {
             Assert.IsTrue(structBufLen<32);
             Assert.IsTrue(byteBufLen<32);
             unsafe
             {
+                var headerSize = (int)SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize);
                 var pointer = (uint*) dynamicBuffer.GetUnsafeReadOnlyPtr();
                 var expectedSize = GhostComponentSerializer.SnapshotSizeAligned((structBufLen * 16 + 16) + (16 + 4 * byteBufLen));
-                for (int i = 0; i < 32; ++i)
+                for (int i = 0; i < snapshotHistorySize; ++i)
                 {
                     var dataSize = pointer[i];
                     Assert.AreEqual(expectedSize, dataSize, $"DynamicBuffer<SnapshotDynamicDataBuffer>[{i}]");
                 }
 
-                pointer += 32;
-                var stride = (dynamicBuffer.Length - 128) / 32;
+                pointer += headerSize / sizeof(uint);
+                var stride = (dynamicBuffer.Length - headerSize) / snapshotHistorySize;
                 int maskUints1 = (((structBufLen * 4 + 31) & ~31) / 32 + 3) & ~3;
                 int maskUints2 = (((byteBufLen + 31) & ~31) / 32 + 3) & ~3;
 
@@ -227,7 +226,7 @@ namespace Unity.Netcode.Tests
                     }
                 }
 
-                for (int i = 0; i < 32; ++i)
+                for (int i = 0; i < snapshotHistorySize; ++i)
                 {
                     var oldPtr = pointer;
                     pointer += maskUints2;
@@ -240,7 +239,6 @@ namespace Unity.Netcode.Tests
                 }
             }
         }
-#endif
     }
 
     [TestFixture]
@@ -399,11 +397,10 @@ namespace Unity.Netcode.Tests
 
                 void Validate(int len1, int b1, int len2, int b2)
                 {
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-                    var dynamicBuffer = testWorld.ClientWorlds[0].EntityManager
-                        .GetBuffer<Unity.Netcode.SnapshotDynamicDataBuffer>(clientEntities[0]);
-                    BufferTestHelper.ValidateMultiBufferSnapshotDataContents(dynamicBuffer, len1, b1, len2, b2);
-#endif
+                    var clientEntityManager = testWorld.ClientWorlds[0].EntityManager;
+                    var dynamicBuffer = clientEntityManager.GetBuffer<Unity.Netcode.SnapshotDynamicDataBuffer>(clientEntities[0]);
+                    var snapshotHistorySize = clientEntityManager.GetComponentData<Unity.Netcode.SnapshotData>(clientEntities[0]).SnapshotHistorySize;
+                    BufferTestHelper.ValidateMultiBufferSnapshotDataContents(dynamicBuffer, len1, b1, len2, b2, snapshotHistorySize);
                     BufferTestHelper.CheckBuffersValues(testWorld, serverEntity, clientEntities[0], true);
                 }
 
@@ -753,11 +750,10 @@ namespace Unity.Netcode.Tests
 
                 //Verify that the client snapshot data contains the right things
                 var shouldChildReceiveData = GhostSerializationTestsForEnableableBits.IsExpectedToReplicateBuffer<GhostGenTest_Buffer>(sendForChildrenTestCase, false);
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-                var dynamicBuffer = testWorld.ClientWorlds[0].EntityManager.GetBuffer<Unity.Netcode.SnapshotDynamicDataBuffer>(clientEntities[0]);
+                var clientEntityManager = testWorld.ClientWorlds[0].EntityManager;
+                var dynamicBuffer = clientEntityManager.GetBuffer<Unity.Netcode.SnapshotDynamicDataBuffer>(clientEntities[0]);
                 if(shouldChildReceiveData)
-                    BufferTestHelper.ValidateMultiBufferSnapshotDataContents(dynamicBuffer, 3, 0, 10, 10);
-#endif
+                    BufferTestHelper.ValidateMultiBufferSnapshotDataContents(dynamicBuffer, 3, 0, 10, 10, clientEntityManager.GetComponentData<Unity.Netcode.SnapshotData>(clientEntities[0]).SnapshotHistorySize);
                 BufferTestHelper.CheckByteBufferValues(testWorld, serverEntityGroup[0].Value,
                     clientEntityGroup[0].Value);
                 BufferTestHelper.CheckBuffersValues(testWorld, serverEntityGroup[1].Value, clientEntityGroup[1].Value, shouldChildReceiveData);

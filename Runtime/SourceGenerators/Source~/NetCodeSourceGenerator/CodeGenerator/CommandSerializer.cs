@@ -160,7 +160,7 @@ namespace Unity.Netcode.Generators
                 {"COMMAND_NAMESPACE", context.generatedNs},
                 {"COMMAND_COMPONENT_TYPE", CodeGenerator.GetGlobalQualifiedTypeName(typeInfo)},
                 {"COMMAND_COMPONENT_TYPE_DISPLAY_NAME", CodeGenerator.SmartTruncateDisplayNameForFs64B(displayName)},
-                {"COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT", !typeInfo.IsRemote ? "ExecuteCreateRequestComponent" : "ExecuteCreateRequestComponentWithAutoInvoke" }
+                {"COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT", !typeInfo.IsGameObjectRPC ? "ExecuteCreateRequestComponent" : "ExecuteCreateRequestComponentWithAutoInvoke" }
             };
 
             if (!string.IsNullOrEmpty(typeInfo.Namespace))
@@ -172,18 +172,18 @@ namespace Unity.Netcode.Generators
                 m_CommandGenerator.GenerateFragment("COMMAND_USING_STATEMENT", replacements);
             }
 
-            if (typeInfo.IsRemote)
+            if (typeInfo.IsGameObjectRPC)
             {
                 var fullname = typeInfo.TypeFullName;
-                if (fullname.EndsWith("_BackingRemote"))
+                if (fullname.EndsWith("_BackingRPC"))
                     replacements["COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARG"] = $"{fullname}.HandleFunctionID";
-                else if (typeInfo.IsAutoInvokeRemote)
+                else if (typeInfo.IsAutoInvokeRPC)
                 {
-                    replacements["COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARG"] = $"new RemoteInvokeID({RemotesCodeGen.ComputeRemoteHash(context).ToString()})";
+                    replacements["COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARG"] = $"new RPCInvokeID({RPCCodeGen.ComputeCustomMessageHash(context).ToString()})";
                 }
                 else
                 {
-                    replacements["COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARG"] = $"new RemoteInvokeID(0)";
+                    replacements["COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARG"] = $"new RPCInvokeID(0)";
                 }
 
                 m_CommandGenerator.GenerateFragment("COMMAND_EXECUTE_CREATE_REQUEST_COMPONENT_ADDITIONAL_ARGS", replacements);

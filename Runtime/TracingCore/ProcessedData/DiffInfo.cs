@@ -166,6 +166,9 @@ namespace Unity.Netcode.Tracing
         // Every enum value; useful as the "nothing filtered out" mask.
         public const DiffReasons AllDiffReasons = (DiffReasons)ushort.MaxValue;
 
+        // Reasons describing the whole tick rather than one diff; a deselected tick-scope tag mutes.
+        public const DiffReasons TickScopeReasons = DiffReasons.BatchedTick | DiffReasons.DeltaTime | DiffReasons.PartialTick;
+
         public DiffReasons DiffReasonFlags;
 
         /// <summary>
@@ -241,6 +244,25 @@ namespace Unity.Netcode.Tracing
                 m_Aggregates[kvp.Key] = math.max(existingAmount, kvp.Value);
             }
             DiffReasonFlags |= other.DiffReasonFlags;
+        }
+
+        // Apply tick-scope reasons onto every aggregate so views can mute a whole tick's diffs
+        // Like the tick, frame and highlight timelines without having to walk back through.
+        public void TagAggregates(DiffReasons reasons)
+        {
+            if (reasons == DiffReasons.Undefined || !m_Aggregates.IsCreated || m_Aggregates.IsEmpty)
+                return;
+            var tagged = new NativeHashMap<DiffAggregate, float>(m_Aggregates.Count, Allocator.Persistent);
+            foreach (var kvp in m_Aggregates)
+            {
+                var aggregate = kvp.Key;
+                aggregate.Reasons |= reasons;
+                tagged.TryGetValue(aggregate, out var existingAmount);
+                tagged[aggregate] = math.max(existingAmount, kvp.Value);
+            }
+            m_Aggregates.Dispose();
+            m_Aggregates = tagged;
+            DiffReasonFlags |= reasons;
         }
 
         public void AddObjectReason(SavedEntityID entity, DiffReasons reason, float dataDiffAmount = 0f)

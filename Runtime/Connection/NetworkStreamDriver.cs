@@ -333,11 +333,12 @@ namespace Unity.Netcode
             if (connection.Value == default)
                 throw new InvalidOperationException($"Trying to disconnect a connection with default value. This is not a valid connection.");
 
-            if (!DriverStore.m_Driver0.IsCreated)
+            if (!DriverStore.IsCreated)
                 throw new InvalidOperationException($"You cannot call Disconnect on a NetworkStreamDriver for which the DriverStore have been not created. Please ensure the NetworkDriverStore is setup before calling the Disconnect method.");
 
             // Note that we do not need to check if we're in a host world, since NetworkStreamConnection is not created in host worlds.
-            ref var driver = ref DriverStore.GetDriverRW(NetworkDriverStore.FirstDriverId);
+
+            ref var driver = ref DriverStore.GetDriverRW(connection.DriverId);
             driver.Disconnect(connection.Value);
         }
 

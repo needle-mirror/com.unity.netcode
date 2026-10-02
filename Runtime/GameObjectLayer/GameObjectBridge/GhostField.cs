@@ -70,6 +70,8 @@ namespace Unity.Netcode
         /// </summary>
         [SerializeField] InternalTypeT m_Value;
 
+        private bool m_EntitiesLinkInitialized;
+
         // TODO-release have a way to pre-register components on prefab baking (since prefab's serialization is fixed) without having those components defined in GhostBehaviours on the prefab? This way you can add those GhostBehaviour on the ghost at runtime and the underlying entity would already have those components? something like "here's the possible set of GhostBehaviours for this prefab, pre-register the underlying components so they work out of the box when adding those GhostBehaviours later".
         /// <summary>
         /// <see cref="GhostFieldAttribute"/>
@@ -88,10 +90,10 @@ namespace Unity.Netcode
             m_CachedChunkSequenceNumber = 0;
             m_LastComponentTypeVersion = 0;
             m_Value = initialValue;
+            m_EntitiesLinkInitialized = false;
         }
 
         // TODO-release can code stripping remove this? Sourcegen files count as references to this no?
-        // TODO-next@domino can make this internal, have a static public method in a netcode.internal namespace? for better user signaling? there's potentially som pvp exception we could get with that namespace?
         /// <summary>
         /// Initializes this GhostField. This is called by source generators and shouldn't have to be called manually
         /// </summary>
@@ -99,8 +101,9 @@ namespace Unity.Netcode
         /// <param name="entity"></param>
         /// <param name="t"></param>
         /// <param name="withInitialValue">determines if Initialization should use the serialized InitialValue</param>
-        public void Initialize(World world, Entity entity, ComponentType t, bool withInitialValue)
+        internal void Initialize(World world, Entity entity, ComponentType t, bool withInitialValue)
         {
+            m_EntitiesLinkInitialized = true;
             m_World = world.Unmanaged;
             m_Entity = entity;
             m_GeneratedWrapperComponentType = t;
@@ -112,6 +115,15 @@ namespace Unity.Netcode
             }
             RefreshChunkStorage();
             m_LastComponentTypeVersion = m_World.EntityManager.GetComponentOrderVersion(m_GeneratedWrapperComponentType);
+        }
+
+        /// <summary>
+        /// Internal. Called by sourcegen. Please do not use.
+        /// </summary>
+        internal void TearDown()
+        {
+            m_Value = Value;
+            m_EntitiesLinkInitialized = false;
         }
 
         const string k_NoEntityError = "Data required to access " + nameof(GhostField<InternalTypeT>) + " doesn't exist or doesn't have the required underlying component. Make sure to not use GhostFields if the associated ghost is destroyed.";
@@ -188,6 +200,10 @@ namespace Unity.Netcode
                 // TODO-release@potentialOptim: look into having sync points before the prediction update and just have users write in cached values instead of the component data directly. Since we control the PredictionUpdate loop, we know no other ECS systems could write to those components.
 
                 Assert.IsFalse(JobsUtility.IsExecutingJob, "GhostField value access is unsupported in jobs. Please use ECS components and related jobs APIs to do so.");
+                if (!m_EntitiesLinkInitialized)
+                {
+                    return m_Value;
+                }
 
                 var em = m_World.EntityManager;
                 em.CompleteDependencyBeforeROExtension(m_GeneratedWrapperComponentType.TypeIndex);
@@ -208,7 +224,11 @@ namespace Unity.Netcode
                 // since we also want to do change version bumps, which is stored in the chunk, there's no advantage to bypass the chunk access like with the Get,
                 // so just using higher level APIs from entities.
                 Assert.IsFalse(JobsUtility.IsExecutingJob, "GhostField value access is unsupported in jobs. Please use ECS components and related jobs APIs to do so.");
-
+                if (!m_EntitiesLinkInitialized)
+                {
+                    m_Value = value;
+                    return;
+                }
                 var em = m_World.EntityManager;
                 Assert.IsTrue(em.HasComponent(m_Entity, m_GeneratedWrapperComponentType), k_NoEntityError);
                 Assert.IsTrue(em.HasComponent<PredictedGhost>(m_Entity), $"Trying to write to a ghost field when not allowed. Make sure to check {nameof(GhostBehaviour.CanWriteState)} before writing to it or make sure to only write from {nameof(GhostBehaviour)}.{nameof(GhostBehaviour.PredictionUpdate)}. Your ghost must either be predicted client side or you must write to it server side only.");
@@ -263,6 +283,10 @@ namespace Unity.Netcode
         /// <returns></returns>
         bool IGhostFieldInspectorDrawerUtilities.Initialized()
         {
+            if (!m_EntitiesLinkInitialized)
+            {
+                return false;
+            }
             try
             {
                 return this.m_Entity != Entity.Null && m_World.IsCreated && m_World.EntityManager.World.IsCreated
@@ -300,12 +324,17 @@ namespace Unity.Netcode
             var previousGhostField = (GhostField<InternalTypeT>)previous;
             return !Equals(m_Value, previousGhostField.m_Value)
                 && Equals(Value, previousGhostField.m_Value) // should only apply inspector value if the underlying pointed at value hasn't changed somewhere else in user code
+                && ((IGhostFieldInspectorDrawerUtilities)this).Initialized()
                 && m_World.EntityManager.WorldUnmanaged.IsServer(); // should only be dirty server side, it's invalid to be dirty client side
         }
 
         // For debug purposes
         internal string GetDebugName()
         {
+            if (!m_EntitiesLinkInitialized)
+            {
+                return m_Value.ToString();
+            }
             var em = m_World.EntityManager;
 
             var jobDep = EntitiesStaticInternalAccessBursted.GetDependencyForType(em, this.m_GeneratedWrapperComponentType.TypeIndex, true);
@@ -314,7 +343,7 @@ namespace Unity.Netcode
             if (!jobDep.Equals(default) && !jobDep.IsCompleted)
                 return "Debugger Error: There's a job still not completed writing to this value. Since reading this value from the debugger would automatically complete this job, changing execution behaviour, this was prevented. To inspect the value, stepping in your code until a Get is done organically on this value should be enough to complete the depending job.";
 
-            return $"{this.Value}";
+            return Value.ToString();
         }
     }
 
@@ -342,6 +371,8 @@ namespace Unity.Netcode
         WorldUnmanaged m_World;
         [SerializeField] TComponentType m_Value;
 
+        private bool m_EntitiesLinkInitialized;
+
         /// <summary>
         /// Use this constructor to provide an in-code initial value.
         /// <code>
@@ -357,6 +388,7 @@ namespace Unity.Netcode
             m_World = default;
 
             m_Value = initialValue;
+            m_EntitiesLinkInitialized = false;
         }
 
         /// <summary>
@@ -365,21 +397,42 @@ namespace Unity.Netcode
         /// <param name="world"></param>
         /// <param name="entity"></param>
         /// <param name="withInitialValue">determines if Initialization should use the serialized InitialValue</param>
-        public void Initialize(World world, Entity entity, bool withInitialValue)
+        internal void Initialize(World world, Entity entity, bool withInitialValue)
         {
+            m_EntitiesLinkInitialized = true;
             m_World = world.Unmanaged;
             m_Entity = entity;
 
             var def = default(TComponentType);
             if (!TypeManager.Equals(ref m_Value, ref def) && withInitialValue)
+            {
                 // only call heavy Set operation if required
                 ValueAsRef = m_Value;
+            }
+        }
+
+        /// <summary>
+        /// Internal. Called by sourcegen. Please do not use.
+        /// </summary>
+        internal void TearDown()
+        {
+            // A zero-sized will throw an exception when trying to read the networked value.
+            if (!TypeManager.GetTypeIndex<TComponentType>().IsZeroSized)
+            {
+                m_Value = Value;
+            }
+            m_EntitiesLinkInitialized = false;
         }
 
         internal unsafe ref TComponentType ValueAsRef
         {
             get
             {
+                if (!m_EntitiesLinkInitialized)
+                {
+                    // TODO-future Consider making this getter also return a ref to the serialized value when not initialized
+                    throw new InvalidOperationException("Cannot perform this operation on a ghost field that has not been initialized. Verify if this GhostObject has been spawned!");
+                }
                 // TODO-release@potentialOptim just use RefRW?
                 // RefRW<TComponentType> r = RefRW<TComponentType>.Optional(m_World.EntityManager.CreateEntityQuery(ComponentType.ReadWrite<TComponentType>()).ToComponentDataArray<TComponentType>(Allocator.Temp), new EntityStorageInfoLookup()[m_Entity].IndexInChunk); // RefRW can't be stored long term, doesn't check for structural changes, only job safety checks.
 
@@ -397,8 +450,24 @@ namespace Unity.Netcode
         // TODO-release@potentialOptim: burst those calls
         public TComponentType Value
         {
-            get => m_World.EntityManager.GetComponentData<TComponentType>(m_Entity);
-            set => m_World.EntityManager.SetComponentData(m_Entity, value);
+            get
+            {
+                if (!m_EntitiesLinkInitialized)
+                {
+                    return m_Value;
+                }
+                return m_World.EntityManager.GetComponentData<TComponentType>(m_Entity);
+            }
+            set
+            {
+                if (!m_EntitiesLinkInitialized)
+                {
+                    m_Value = value;
+                    return;
+                }
+
+                m_World.EntityManager.SetComponentData(m_Entity, value);
+            }
         }
 
         void IGhostFieldInspectorDrawerUtilities.CopyEntityValueToInspectorValue()
@@ -414,7 +483,7 @@ namespace Unity.Netcode
 
         bool IGhostFieldInspectorDrawerUtilities.Initialized()
         {
-            return this.m_Entity != Entity.Null;
+            return m_EntitiesLinkInitialized;
         }
 
         bool IGhostFieldInspectorDrawerUtilities.ShouldApplyInspectorValue(IGhostFieldInspectorDrawerUtilities previous)

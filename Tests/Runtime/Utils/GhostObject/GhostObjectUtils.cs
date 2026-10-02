@@ -12,11 +12,27 @@ namespace Unity.Netcode.Tests
         /// </summary>
         /// <param name="name"></param>
         /// <param name="autoRegister">In order to modify the generated prefab, you need to prevent it from registering automatically, modify it, then register it yourself using <see cref="Netcode.RegisterPrefab(GameObject,World)"/></param>
+        /// <param name="snapshotHistorySize">Per-ghost-type snapshot history size to bake (0 = global default).</param>
         /// <returns>The <see cref="PredictionCallbackHelper"/> component on the created and registered prefab</returns>
-        public static PredictionCallbackHelper CreatePredictionCallbackHelperPrefab(string name, bool autoRegister = true)
+        public static PredictionCallbackHelper CreatePredictionCallbackHelperPrefab(string name, bool autoRegister = true, byte snapshotHistorySize = 0)
         {
             PredictionCallbackHelper prefab = GhostObjectPrefabHelper.CreateGhostBehaviourPrefab(NetCodeTestWorld.k_GeneratedFolderBasePath, name, autoRegister: false, typeof(PredictionCallbackHelper)).GetComponent<PredictionCallbackHelper>();
-            prefab.GetComponent<GhostObject>().DefaultGhostMode = GhostMode.Predicted;
+            var ghostObject = prefab.GetComponent<GhostObject>();
+            ghostObject.DefaultGhostMode = GhostMode.Predicted;
+            ghostObject.SnapshotHistorySize = snapshotHistorySize;
+            prefab.CallbackHolder = ScriptableObject.CreateInstance<MonoEventCallbackScriptableObject>(); // to be able to register callback on Awake before Instantiation
+
+            if (autoRegister) Netcode.RegisterPrefab(prefab.gameObject);
+            return prefab;
+        }
+
+        /// <inheritdoc cref="CreatePredictionCallbackHelperPrefab"/>
+        public static PredictionCallbackHelper CreateDelayedSpawnPredictionCallbackHelperPrefab(string name, bool autoRegister = true, bool delaySpawning = true, GhostMode defaultGhostMode = GhostMode.Predicted)
+        {
+            PredictionCallbackHelper prefab = GhostObjectPrefabHelper.CreateGhostBehaviourPrefab(NetCodeTestWorld.k_GeneratedFolderBasePath, name, autoRegister: false, typeof(PredictionCallbackHelper)).GetComponent<PredictionCallbackHelper>();
+            var ghostObject = prefab.GetComponent<GhostObject>();
+            ghostObject.DefaultGhostMode = defaultGhostMode;
+            ghostObject.DelaySpawning = delaySpawning;
             prefab.CallbackHolder = ScriptableObject.CreateInstance<MonoEventCallbackScriptableObject>(); // to be able to register callback on Awake before Instantiation
 
             if (autoRegister) Netcode.RegisterPrefab(prefab.gameObject);

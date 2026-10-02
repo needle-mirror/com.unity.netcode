@@ -1,6 +1,6 @@
 .timeline {
     width: 100%;
-    min-height: 135px;
+    min-height: 148px;
 }
 
 .timeline--grow {
@@ -13,13 +13,9 @@
     width: 100%;
 }
 
-.timeline__slider-row {
-    flex-direction: row;
-    width: 100%;
-}
-
 .timeline__frame-selector {
-    height: 54px;
+    /* Ruler band (14) + diff tracker (28) + snapshot band (14) + breathing room. */
+    height: 58px;
     width: 100%;
     border-width: 1px;
     border-right-width: 5px;
@@ -29,17 +25,40 @@
 }
 
 .timeline__frame-selector__background {
-    width: 100%;
     position: absolute;
-    height: 100%;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+.timeline__frame-selector .timeline__frame-selector__background {
+    top: 14px;
+    bottom: auto;
+    height: 28px;
 }
 
 .timeline__frame-selector .unity-base-slider__dragger {
     background-color: rgba(0, 0, 0, 0);
-    background-image: var(--slider-dragger-icon);
     border-width: 0;
-    height: 54px;
+    height: 56px;
+    margin: 0;
     position: absolute;
+}
+
+.timeline__frame-selector .unity-base-slider__dragger-border {
+    display: none;
+}
+
+.timeline__frame-selector__dragger-pin {
+    background-image: var(--slider-dragger-icon);
+    position: absolute;
+    left: 0;
+    top: 0;
+    translate: -50% 0;
+    width: 10px;
+    height: 56px;
 }
 
 .timeline__frame-selector .unity-base-slider__drag-container {
@@ -51,8 +70,9 @@
     background-color: var(--unity-colors-default-background);
     border-color: var(--unity-colors-default-border);
     border-width: 1px;
-    height: 20px;
-    margin-top: 10px;
+    top: 0;
+    height: 28px;
+    margin: 14px 0 0 0;
 }
 
 .timeline__frame-selector .unity-progress-bar__progress {
@@ -62,8 +82,7 @@
 }
 
 .timeline__frame-selector__container {
-    min-height: 80px;
-    display: flex;
+    min-height: 88px;
     flex-direction: row;
     width: 100%;
     border-color: var(--unity-colors-default-border);
@@ -83,21 +102,94 @@
     white-space: normal;
 }
 
-.timeline__frame-selector__label--small {
-    font-size: 9px;
-}
-
 .timeline__frame-selector__slider-container {
     flex-grow: 1;
 }
 
+/* The Highlights label sits at the top of the label column, level with the highlights range bar. */
 .timeline__frame-selector__label-container {
-    justify-content: center;
+    justify-content: flex-start;
     max-width: 119px;
     width: 100%;
     padding: 4px 4px 4px 6px;
     border-color: var(--unity-colors-default-border);
     border-right-width: 1px;
+}
+
+.timeline__highlights-label {
+    height: 18px;
+    -unity-text-align: middle-left;
+}
+
+/* Gutter label for the frame slider band, centered on the remaining column height. */
+.timeline__frame-view-label {
+    flex-grow: 1;
+    -unity-text-align: middle-left;
+    color: var(--timeline-gutter-label-color);
+    font-size: 12px;
+}
+
+.timeline__frame-selector__ruler {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 14px;
+}
+
+.timeline__frame-selector__ruler-line {
+    background-color: var(--timeline-ruler-line-color);
+    bottom: 0;
+    height: 5px;
+    position: absolute;
+    width: 1px;
+}
+
+.timeline__frame-selector__ruler-line--tall {
+    height: 10px;
+}
+
+/* Profiler-style tag chips naming the ruler and snapshot bands, pinned at their left edge. */
+.timeline__frame-selector__band-tag {
+    position: absolute;
+    left: 0;
+    height: 14px;
+    margin: 0;
+    padding: 0 5px;
+    font-size: 10px;
+    -unity-text-align: middle-center;
+    color: var(--timeline-band-tag-text);
+    background-color: var(--timeline-band-tag-background);
+    border-radius: 2px;
+}
+
+.timeline__frame-selector__ruler-tag {
+    bottom: 0;
+}
+
+.timeline__frame-selector__snapshot-tag {
+    top: 0;
+}
+
+.timeline__frame-selector__snapshot-band {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 42px;
+    height: 14px;
+}
+
+.timeline__frame-selector__snapshot-marker {
+    background-image: var(--timeline-snapshot-marker-icon);
+    top: -1px;
+    height: 16px;
+    position: absolute;
+    translate: -50% 0;
+    width: 16px;
+}
+
+.timeline__frame-selector__snapshot-marker--selected {
+    background-image: var(--timeline-snapshot-marker-icon-selected);
 }
 
 .timeline__frame-selector__frame-marker {
@@ -109,10 +201,11 @@
 
 .timeline__frame-selector__replay-indicator {
     background-color: var(--timeline-replay-indicator-color);
-    height: 100%;
-    margin-left: -1px;
+    top: 14px;
+    height: 28px;
     position: absolute;
-    width: 3px;
+    translate: -50% 0;
+    width: 4px;
 }
 
 .timeline__frame-selector__frame-marker--inactive {
@@ -120,10 +213,10 @@
 }
 
 .timeline__tick-selector__container {
-    height: 54px;
+    height: 60px;
     flex-direction: row;
     width: 100%;
-    padding: 16px 0;
+    padding: 16px 0 0 0;
     background-color: var(--unity-colors-default-background);
 }
 
@@ -132,7 +225,20 @@
     max-width: 120px;
     padding-left: 6px;
     padding-right: 0;
+    padding-bottom: 16px;
     width: 100%;
+    flex-shrink: 0;
+}
+
+.timeline__tick-selector__scroll {
+    flex-grow: 1;
+    min-width: 0;
+}
+
+.timeline__tick-selector__scroll .unity-scroll-view__content-container {
+    min-width: 100%;
+    height: 28px;
+    flex-direction: row;
 }
 
 .timeline__tick-selector__label .unity-label {
@@ -149,9 +255,9 @@
 
 .timeline__tick-selector__button-group-button {
     flex-grow: 1;
+    flex-shrink: 0;
     margin-left: 0;
-    /* Themed label color for ticks without a diff (the --diff rules below override it with
-       --label-on-red): grayish white on dark, near-black on light for proper contrast. */
+    height: 28px;
     color: var(--label-on-tick);
 }
 
@@ -161,23 +267,6 @@
     background-position-x: center;
     color: var(--label-on-red);
 }
-
-.timeline__tick-selector__button-group-button--diff-partial-start {
-    background-image: var(--tick-background);
-    background-size: 50% 100%;
-    background-position-x: right;
-    color: var(--label-on-partial);
-    background-color: var(--unity-colors-button-background);
-}
-
-.timeline__tick-selector__button-group-button--diff-partial-end {
-    background-image: var(--tick-background);
-    background-size: 50% 100%;
-    background-position-x: left;
-    color: var(--label-on-partial);
-    background-color: var(--unity-colors-button-background);
-}
-
 
 .timeline__tick-selector--selected {
     border-width: 2px;

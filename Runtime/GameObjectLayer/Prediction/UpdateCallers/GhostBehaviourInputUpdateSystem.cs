@@ -4,7 +4,7 @@ using Unity.Entities;
 namespace Unity.Netcode
 {
     /// <summary>
-    /// System that invoke the <see cref="GhostBehaviour.GatherInput"/> method on <see cref="GhostBehaviour"/>
+    /// System that invoke the <see cref="GhostBehaviour.PredictionGatherInput"/> method on <see cref="GhostBehaviour"/>
     /// This ensure the input data are sampled in the same way their entities counterpart are and
     /// that the <see cref="GhostOwnerIsLocal"/> enable state is up-to-date, avoiding writing data to entities/object
     /// the client does not own and have input authority over.
@@ -33,7 +33,7 @@ namespace Unity.Netcode
         protected override void RunMethodOnBehaviour(GhostBehaviour behaviour, float deltaTime)
         {
             // This should execute on a limited amount of ghosts, it's expected to usually only have 1 ghost with this method.
-            behaviour.GatherInput(SystemAPI.Time.DeltaTime);
+            behaviour.PredictionGatherInput(new PredictionGatherInputContext{TickedDeltaTime = SystemAPI.Time.DeltaTime});
         }
     }
 }

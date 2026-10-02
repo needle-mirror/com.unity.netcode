@@ -33,6 +33,8 @@ namespace Unity.Netcode.Tests
         public event Action<GameObject> OnEnableEvent;
         public event Action<GameObject> OnDisableEvent;
         public event Action<GameObject> OnDestroyEvent;
+        public event Action<GameObject> OnGhostSpawnEvent;
+        public event Action<GameObject> OnGhostDespawnEvent;
 
         public MonoEventCallbackScriptableObject CallbackHolder;
 
@@ -50,6 +52,21 @@ namespace Unity.Netcode.Tests
             ClientInstances = new List<PredictionCallbackHelper>();
         }
 
+        /// <summary>
+        /// Called before <see cref="Awake"/> when <see cref="GhostObject.DelaySpawning"/>=false.
+        /// Shouldn't be invoked on prefabs.
+        /// </summary>
+        public override void OnGhostSpawn()
+        {
+            if (!Ghost.World.IsServer()) ClientInstances.Add(this);
+            if (Ghost.World.IsServer()) ServerInstances.Add(this);
+
+            base.OnGhostSpawn();
+
+            OnGhostSpawnEvent?.Invoke(gameObject);
+            CallbackHolder?.TriggerOnNetworkSpawn(gameObject);
+        }
+
         public override void Awake()
         {
             base.Awake();
@@ -57,9 +74,7 @@ namespace Unity.Netcode.Tests
             {
                 return;
             }
-            if (!Ghost.World.IsServer()) ClientInstances.Add(this);
-            if (Ghost.World.IsServer()) ServerInstances.Add(this);
-            if (CallbackHolder != null) CallbackHolder.TriggerAwake(gameObject);
+            CallbackHolder?.TriggerAwake(gameObject);
         }
 
         protected void Start()
@@ -69,7 +84,7 @@ namespace Unity.Netcode.Tests
                 return;
             }
             OnStart?.Invoke(gameObject);
-            if (CallbackHolder != null) CallbackHolder.TriggerStart(gameObject);
+            CallbackHolder?.TriggerStart(gameObject);
         }
 
         public void Update()
@@ -98,7 +113,7 @@ namespace Unity.Netcode.Tests
             if (Ghost.IsPrefab())
                 return;
             OnEnableEvent?.Invoke(gameObject);
-            if (CallbackHolder != null) CallbackHolder.TriggerOnEnable(gameObject);
+            CallbackHolder?.TriggerOnEnable(gameObject);
         }
 
         public void OnDisable()
@@ -108,33 +123,44 @@ namespace Unity.Netcode.Tests
             OnDisableEvent?.Invoke(gameObject);
         }
 
+        /// <summary>
+        /// Called before <see cref="OnDestroy"/>.
+        /// Shouldn't be invoked on prefabs.
+        /// </summary>
+        public override void OnGhostDespawn()
+        {
+            ServerInstances.Remove(this);
+            ClientInstances.Remove(this);
+            OnGhostDespawnEvent?.Invoke(gameObject);
+            CallbackHolder?.TriggerOnNetworkDespawn(gameObject);
+            base.OnGhostDespawn();
+        }
+
         public override void OnDestroy()
         {
             if (Ghost.IsPrefab())
                 return;
-            ServerInstances.Remove(this);
-            ClientInstances.Remove(this);
             OnDestroyEvent?.Invoke(gameObject);
             CallbackHolder?.TriggerOnDestroy(this.gameObject);
             base.OnDestroy(); // TODO-release this flow is still not great... easy to forget to call base.Awake and base.OnDestroy? Is it that bad?
             // TODO-release it's also tricky, since base.OnDestroy needs to be called at the end of the OnDestroy, so that the rest of the OnDestroy above can still access entity things
         }
 
-        public override void GatherInput(float tickedDeltaTime)
+        public override void PredictionGatherInput(PredictionGatherInputContext context)
         {
             OnInputEvent?.Invoke(gameObject);
         }
 
-        public override void PredictionUpdate(float tickedDeltaTime)
+        public override void PredictionUpdate(PredictionUpdateContext context)
         {
             OnPredictionEvent?.Invoke(gameObject);
-            if (CallbackHolder != null) CallbackHolder.TriggerOnPrediction(gameObject);
+            CallbackHolder?.TriggerOnPrediction(gameObject);
         }
 
-        public override void PredictedPhysicsUpdate(float fixedDeltaTime)
+        public override void PredictionPhysicsUpdate(PredictionPhysicsUpdateContext context)
         {
             OnFixedPredictionEvent?.Invoke(gameObject);
-            if (CallbackHolder != null) CallbackHolder.TriggerOnFixedPrediction(gameObject);
+            CallbackHolder?.TriggerOnFixedPrediction(gameObject);
         }
 
         public void Dispose()
@@ -157,6 +183,8 @@ namespace Unity.Netcode.Tests
             OnFixedUpdate = null;
             OnLateUpdate = null;
             OnEnableEvent = null;
+            OnGhostSpawnEvent = null;
+            OnGhostDespawnEvent = null;
             CallbackHolder?.ClearEvents();
         }
     }

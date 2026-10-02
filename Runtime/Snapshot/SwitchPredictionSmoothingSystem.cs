@@ -1,4 +1,4 @@
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Entities;
 using Unity.Transforms;
 using Unity.Mathematics;
@@ -13,7 +13,9 @@ namespace Unity.Netcode
     /// A struct that is temporarily added to a ghosts entity when it switching between predicted / interpolated mode.
     /// Added by <see cref="GhostPredictionSwitchingSystem"/> while processing the <see cref="GhostPredictionSwitchingQueues"/>.
     /// </summary>
+#pragma warning disable 0618 // Write groups are obsolete; will be removed in Entities 7.0
     [WriteGroup(typeof(LocalToWorld))]
+#pragma warning restore 0618
     [MovedFrom(true, "Unity.NetCode")]
     public struct SwitchPredictionSmoothing : IComponentData
     {

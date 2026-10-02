@@ -11,7 +11,7 @@ namespace Unity.Netcode.Tests
 
         public int PredictedValue;
 
-        public override void GatherInput(float tickedDeltaTime)
+        public override void PredictionGatherInput(PredictionGatherInputContext context)
         {
             ValueForInput++;
             PredictionTestBehaviourTestInput inputData = default;
@@ -19,7 +19,7 @@ namespace Unity.Netcode.Tests
             inputRef.Value = inputData;
         }
 
-        public override void PredictionUpdate(float tickedDeltaTime)
+        public override void PredictionUpdate(PredictionUpdateContext context)
         {
             PredictedValue = this.inputRef.Value.Value;
         }

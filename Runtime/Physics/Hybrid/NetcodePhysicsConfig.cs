@@ -13,7 +13,7 @@ namespace Unity.Netcode
     /// </summary>
     [DisallowMultipleComponent]
     [HelpURL(Authoring.HelpURLs.NetCodePhysicsConfig)]
-    [AddComponentMenu("Multiplayer/NetCode Physics Config", 4)]
+    [AddComponentMenu("Multiplayer/Netcode Physics Config", 4)]
     public sealed class NetcodePhysicsConfig : MonoBehaviour
     {
         /// <summary>

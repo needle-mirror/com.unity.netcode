@@ -6,7 +6,7 @@ namespace Unity.Netcode
 {
     /// <summary>
     /// System responsible to track all the <see cref="GhostBehaviour"/> component and run their
-    /// <see cref="GhostBehaviour.PredictedPhysicsUpdate"/> method inside the <see cref="PredictedSimulationSystemGroup"/>.
+    /// <see cref="GhostBehaviour.PredictionPhysicsUpdate"/> method inside the <see cref="PredictedSimulationSystemGroup"/>.
     /// </summary>
     [WorldSystemFilter(WorldSystemFilterFlags.ClientSimulation | WorldSystemFilterFlags.ServerSimulation)]
     [UpdateInGroup(typeof(PredictedFixedStepSimulationSystemGroup))]
@@ -29,7 +29,7 @@ namespace Unity.Netcode
 
         protected override void RunMethodOnBehaviour(GhostBehaviour behaviour, float deltaTime)
         {
-            behaviour.PredictedPhysicsUpdate(deltaTime);
+            behaviour.PredictionPhysicsUpdate(new PredictionPhysicsUpdateContext{FixedDeltaTime = deltaTime});
         }
     }
 }

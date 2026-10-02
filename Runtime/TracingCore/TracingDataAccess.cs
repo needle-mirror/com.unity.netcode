@@ -54,6 +54,9 @@ namespace Unity.Netcode.Tracing
         /// </summary>
         internal static bool IsProcessed;
 
+        // The processing in flight. Starting another processing or freeing the traces interrupts it.
+        static CancellationTokenSource s_ProcessingCts;
+
         /// <summary>
         /// Only used for testing
         /// </summary>
@@ -144,10 +147,9 @@ namespace Unity.Netcode.Tracing
         /// </summary>
         /// <param name="ct">Cancellation token to interrupt the processing.</param>
         /// <param name="progress">Optional callback reporting the current processing step and its progress in [0,1].</param>
-        /// <returns>Returns true if the diff was processed successfully.</returns>
+        /// <returns>The processed data, or null when there is nothing to process or when the processing was interrupted </returns>
         static async Awaitable<ProcessedWorldsData> ProcessDiff(CancellationToken ct, Action<TracingProcessingStep, float> progress = null)
         {
-            Config.Data.m_IsReadingRawTraces = true;
             // First get updated world singletons if available.
             var usePlaymodeSingletons = GetRefSingletonsFromWorlds(out var playModeClientSingleton, out var playModeServerSingleton, true);
 
@@ -155,64 +157,37 @@ namespace Unity.Netcode.Tracing
             if (usePlaymodeSingletons)
                 RefreshPlayModeSingletons(playModeClientSingleton, playModeServerSingleton);
 
-            // Outside playmode we can use the singleton references that wre set by EnableTracingSystem's OnDestroy.
-            if (!s_Client.IsCreated || !s_Server.IsCreated)
+            // Outside playmode we can use the singleton references that were set by EnableTracingSystem's OnDestroy.
+            // No singletons or no traces on one of the worlds, nothing to process or diff.
+            if (!s_Client.IsCreated || !s_Server.IsCreated || s_Client.UnprocessedTraces.Count == 0 || s_Server.UnprocessedTraces.Count == 0)
                 return null;
 
             var frameBudgetMs = 1000f / UnmanagedConfig.k_TargetFPSDuringProcessing;
-            var stop = false;
-
             var processedWorldData = new ProcessedWorldsData();
-            var totalTraceCount = Mathf.Max(1, s_Client.UnprocessedTraces.Count + s_Server.UnprocessedTraces.Count);
+            var totalTraceCount = s_Client.UnprocessedTraces.Count + s_Server.UnprocessedTraces.Count;
             var clientProgressEnd = (float)s_Client.UnprocessedTraces.Count / totalTraceCount;
 
-            using var clientProcessingSteps = s_Client.ProcessRawTraceData(processedWorldData, ct).GetEnumerator();
-            if (!await ProcessTickEnumerable(clientProcessingSteps, frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.RawTraces, 0f, clientProgressEnd))
-                stop = true;
-            stop |= ct.IsCancellationRequested;
+            var completed = await ProcessTickEnumerable(s_Client.ProcessRawTraceData(processedWorldData, ct), frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.RawTraces, 0f, clientProgressEnd)
+                && await ProcessTickEnumerable(s_Server.ProcessRawTraceData(processedWorldData, ct), frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.RawTraces, clientProgressEnd, 1f)
+                && await ProcessTickEnumerable(WorldData.ProcessDiff(processedWorldData, ct), frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.Diff, 0f, 1f);
 
-            using var serverProcessingSteps = s_Server.ProcessRawTraceData(processedWorldData, ct).GetEnumerator();
-            if (!stop && !await ProcessTickEnumerable(serverProcessingSteps, frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.RawTraces, clientProgressEnd, 1f))
-                stop = true;
-            stop |= ct.IsCancellationRequested;
+            // During playmode the processed data is written back to the live singletons.
+            if (completed && usePlaymodeSingletons)
+                completed = GetRefSingletonsFromWorlds(out playModeClientSingleton, out playModeServerSingleton);
 
-            if (!processedWorldData.ClientWorldData.IsCreated || !processedWorldData.ServerWorldData.IsCreated)
-            {
-                if(!ct.IsCancellationRequested)
-                    Debug.LogError("An unexpected error occured during the raw traces processing. Did the tracing singletons get disposed during processing.");
-                stop = true;
-            }
-
-            using var diffProcessingSteps = WorldData.ProcessDiff(processedWorldData, ct).GetEnumerator();
-            if (!stop && !await ProcessTickEnumerable(diffProcessingSteps, frameBudgetMs, usePlaymodeSingletons, ct, progress, TracingProcessingStep.Diff, 0f, 1f))
-                stop = true;
-            stop |= ct.IsCancellationRequested;
-            if (stop && !ct.IsCancellationRequested)
-                Debug.LogError("An unexpected error occured during the processed traces diffing. Did the tracing singletons get disposed during diffing.");
-
-            if (!stop)
-            {
-                s_Client.ProcessedWorldData = processedWorldData.ClientWorldData;
-                s_Server.ProcessedWorldData = processedWorldData.ServerWorldData;
-            }
-
-            if (!stop && usePlaymodeSingletons)
-            {
-                if (!GetRefSingletonsFromWorlds(out playModeClientSingleton, out playModeServerSingleton))
-                    stop = true;
-                else
-                {
-                    playModeClientSingleton.ValueRW = s_Client;
-                    playModeServerSingleton.ValueRW = s_Server;
-                }
-            }
-
-            if(stop)
+            if (!completed)
             {
                 processedWorldData.ClientWorldData.Dispose();
                 processedWorldData.ServerWorldData.Dispose();
-                Config.Data.m_IsReadingRawTraces = false;
                 return null;
+            }
+
+            s_Client.ProcessedWorldData = processedWorldData.ClientWorldData;
+            s_Server.ProcessedWorldData = processedWorldData.ServerWorldData;
+            if (usePlaymodeSingletons)
+            {
+                playModeClientSingleton.ValueRW = s_Client;
+                playModeServerSingleton.ValueRW = s_Server;
             }
 
             IsProcessed = true;
@@ -229,8 +204,10 @@ namespace Unity.Netcode.Tracing
         /// Runs the tick processing enumerable while keeping the editor responsive (yields to the next frame
         /// when the frame budget is exceeded).
         /// </summary>
-        static async Awaitable<bool> ProcessTickEnumerable(IEnumerator<float> steps, float frameBudgetMs, bool refreshPlayModeSingletons, CancellationToken ct, Action<TracingProcessingStep, float> progress, TracingProcessingStep step, float progressStart, float progressEnd)
+        /// <returns>False when cancelled</returns>
+        static async Awaitable<bool> ProcessTickEnumerable(IEnumerable<float> processing, float frameBudgetMs, bool refreshPlayModeSingletons, CancellationToken ct, Action<TracingProcessingStep, float> progress, TracingProcessingStep step, float progressStart, float progressEnd)
         {
+            using var steps = processing.GetEnumerator();
             var frameTimer = System.Diagnostics.Stopwatch.StartNew();
             while (steps.MoveNext())
             {
@@ -245,7 +222,9 @@ namespace Unity.Netcode.Tracing
                 // updates would just waste cycles dirtying the progress bar.
                 progress?.Invoke(step, Mathf.Lerp(progressStart, progressEnd, steps.Current));
 
-                await Task.Delay(1, ct);
+                // Task.Delay never completes on WebGL (no thread to fire its timer). Task.Yield goes straight through the
+                // Unity sync context: next frame in players, next editor tick in edit mode.
+                await Task.Yield();
                 if (ct.IsCancellationRequested)
                     return false;
 
@@ -259,6 +238,9 @@ namespace Unity.Netcode.Tracing
 
                 frameTimer.Restart();
             }
+
+            if (ct.IsCancellationRequested)
+                return false;
 
             progress?.Invoke(step, progressEnd);
             return true;
@@ -306,6 +288,7 @@ namespace Unity.Netcode.Tracing
         /// <summary>
         /// Getter for the processed tracing data for both client and server.
         /// Will trigger processing of the raw trace data if it hasn't been processed yet, or if the singletons have been updated with new traces since last processing.
+        /// A new processing, or disposing the data, interrupts the processing in flight, which then returns null.
         /// After calling this method you must call <see cref="DisposeProcessedWorldData"/> to allow tracing to be resumed.
         /// <param name="ct">Cancellation token to interrupt the processing.</param>
         /// <param name="progress">Optional callback reporting the current processing step and its progress in [0,1].</param>
@@ -318,7 +301,25 @@ namespace Unity.Netcode.Tracing
                 Init();
             if (!IsProcessed)
             {
-               return await ProcessDiff(ct, progress);
+                s_ProcessingCts?.Cancel();
+                using var processingCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                s_ProcessingCts = processingCts;
+                Config.Data.m_IsReadingRawTraces = true;
+                ProcessedWorldsData processedWorldsData = null;
+                try
+                {
+                    processedWorldsData = await ProcessDiff(processingCts.Token, progress);
+                    return processedWorldsData;
+                }
+                finally
+                {
+                    if (s_ProcessingCts == processingCts)
+                    {
+                        s_ProcessingCts = null;
+                        if (processedWorldsData == null)
+                            Config.Data.m_IsReadingRawTraces = false;
+                    }
+                }
             }
             progress?.Invoke(TracingProcessingStep.Diff, 1f);
             return new ProcessedWorldsData
@@ -335,6 +336,7 @@ namespace Unity.Netcode.Tracing
         {
             if(!m_IsCreated)
                 Init();
+            s_ProcessingCts?.Cancel();
             var usePlaymodeSingletons = GetRefSingletonsFromWorlds(out var playModeClientSingleton, out var playModeServerSingleton);
             if (playModeClientSingleton is { IsValid: true, ValueRO: { IsCreated: true, ProcessedWorldData: { IsCreated: true } } } )
                 playModeClientSingleton.ValueRW.DisposeProcessedWorldData();
@@ -357,6 +359,7 @@ namespace Unity.Netcode.Tracing
         /// </summary>
         public static void DisposeAllWorldData()
         {
+            s_ProcessingCts?.Cancel();
             // First get updated world singletons if available.
             var usePlaymodeSingletons = GetRefSingletonsFromWorlds(out var playModeClientSingleton, out var playModeServerSingleton);
             if (playModeClientSingleton is { IsValid: true, ValueRO: { IsCreated: true } })
@@ -409,7 +412,7 @@ namespace Unity.Netcode.Tracing
                 ResetStateSaveSizes();
             }
             s_Client = value;
-            IsProcessed = false;
+            IsProcessed &= value.ProcessedWorldData.IsCreated;
         }
 
 
@@ -429,7 +432,7 @@ namespace Unity.Netcode.Tracing
                 ResetStateSaveSizes();
             }
             s_Server = value;
-            IsProcessed = false;
+            IsProcessed &= value.ProcessedWorldData.IsCreated;
         }
     }
 }

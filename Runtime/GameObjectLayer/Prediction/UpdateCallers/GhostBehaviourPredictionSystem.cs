@@ -33,7 +33,7 @@ namespace Unity.Netcode
         }
         protected override void RunMethodOnBehaviour(GhostBehaviour behaviour, float deltaTime)
         {
-            behaviour.PredictionUpdate(deltaTime);
+            behaviour.PredictionUpdate(new PredictionUpdateContext{TickedDeltaTime = deltaTime});
         }
     }
 }

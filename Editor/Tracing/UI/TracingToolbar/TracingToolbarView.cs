@@ -1,8 +1,9 @@
 using System;
-using System.Collections.Generic;
 using System.Threading.Tasks;
+using Unity.Netcode.Editor.Tracing.UI.FilterPanel;
 using Unity.Netcode.Tracing;
 using UnityEditor;
+using UnityEngine;
 using UnityEngine.UIElements;
 
 namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
@@ -10,11 +11,20 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
     class TracingToolbarView : DataObserverView
     {
         const string k_TemplatePath = Constants.Templates + "tracing-toolbar.uxml";
+        // The editor's official "Side Panel" icon; the base name resolves the theme and @2x variants.
+        const string k_SidePanelIconName = "LeftPanel";
+        internal const string k_TooltipRecord = "Record tracing information.";
+        internal const string k_TooltipSelectTargetFirst =
+            "Select at least one system and one component as tracing targets to record tracing information.";
         public const string k_FrameTotalLabel = "frame-total-label";
         public const string k_FrameField = "frame-field";
         public const string k_EnableTracingButton = "record-button";
         public const string k_ClearButton = "clear-button";
         public const string k_FrameFieldContainer = "frame-field-container";
+        public const string k_TracingTargetSummary = "tracing-target-summary";
+        public const string k_TargetSummarySystemCount = "target-summary-system-count";
+        public const string k_TargetSummaryComponentCount = "target-summary-component-count";
+        public const string k_PanelToggle = "panel-toggle";
 
         PlaybackControls m_PlaybackControls;
         IntegerField m_FrameField;
@@ -22,21 +32,26 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
         Button m_EnableTracingButton;
         Button m_ClearButton;
         VisualElement m_FrameFieldContainer;
-        TracingTargetFilter m_TracingTargetFilter;
+        Button m_TargetSummaryButton;
+        Label m_TargetSummarySystemCount;
+        Label m_TargetSummaryComponentCount;
+        Button m_PanelToggle;
         bool m_TracingEnabled;
 
         public bool IsTracingEnabled => TracingDataAccess.Config.Data.EnableTracing;
+
+        /// <summary>
+        /// The window's "Filter Options" side panel.
+        /// </summary>
+        internal TracingFilterPanel FilterPanel { get; set; }
 
         #region Actions and events
         public event EventHandler<TracingSelectionChange> OnTracingSelectionChanged;
         public event EventHandler<ReplayRenderingFrequency> OnReplayRenderingFrequencyChanged;
         public event EventHandler<float> OnReplaySpeedChanged;
-        public event Action<bool> OnChangedValuesOnlyToggled;
-        public event Action<float> OnFuzzyDiffThresholdChanged;
-        public event Action<DiffInfo.DiffReasons> OnSelectedDiffReasonsChanged;
         public event Action<bool> OnTracingEnabledToggled;
         public event Action<bool> OnPlaybackToggled;
-        public event TracingTargetFilter.TracingVisibilityChangedHandler OnTracingTargetVisibilityChanged;
+        public event Action OnPanelToggleClicked;
 
         public Action onClearButtonClicked;
 
@@ -47,14 +62,19 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
         {
             var visualTree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(k_TemplatePath);
             visualTree.CloneTree(m_Root);
-            SetHidden(!TracingDataAccess.Config.Data.TracingTypesSelected());
 
             m_FrameField = m_Root.Q<IntegerField>(k_FrameField);
             m_FrameFieldContainer = m_Root.Q<VisualElement>(k_FrameFieldContainer);
             m_EnableTracingButton = m_Root.Q<Button>(k_EnableTracingButton);
             m_PlaybackControls = m_Root.Q<PlaybackControls>();
             m_FrameTotalLabel = m_Root.Q<Label>(k_FrameTotalLabel);
-            m_TracingTargetFilter = m_Root.Q<TracingTargetFilter>();
+            m_TargetSummaryButton = m_Root.Q<Button>(k_TracingTargetSummary);
+            m_TargetSummarySystemCount = m_Root.Q<Label>(k_TargetSummarySystemCount);
+            m_TargetSummaryComponentCount = m_Root.Q<Label>(k_TargetSummaryComponentCount);
+            m_PanelToggle = m_Root.Q<Button>(k_PanelToggle);
+            m_PanelToggle.style.backgroundImage =
+                EditorGUIUtility.IconContent(k_SidePanelIconName).image as Texture2D;
+            m_PanelToggle.clicked += HandleClickPanelToggle;
             m_ClearButton = m_Root.Q<Button>(k_ClearButton);
             m_ClearButton.clicked += HandleClickClear;
             m_PlaybackControls.SetEnabled(false);
@@ -67,35 +87,51 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             m_PlaybackControls.OnSelectFrequency += HandlePlaybackControlsSelectFrequency;
             m_PlaybackControls.OnChangeReplaySpeed += HandlePlaybackControlsChangeReplaySpeed;
             m_PlaybackControls.OnClickPlay += HandleClickPlay;
-            m_TracingTargetFilter.OnVisibilityTargetsChanged += HandleVisibilityTargetsChanged;
-            m_TracingTargetFilter.OnSelectedDiffReasonsChanged += HandleSelectedDiffReasonsChanged;
-            m_TracingTargetFilter.OnChangedValuesOnlyChanged += HandleChangedValuesOnlyToggled;
-            m_TracingTargetFilter.OnFuzzyDiffThresholdChanged += HandleFuzzyDiffThresholdChanged;
+            m_TargetSummaryButton.clicked += SelectTracingTargetWindow.ShowWindow;
+            m_TargetSummaryButton.tooltip = TracingFilterPanel.k_TooltipChangeTargets;
+            RefreshTargetSummary();
         }
 
         #region Internal handlers
-        void HandleVisibilityTargetsChanged(HashSet<string> hiddenSystemType, HashSet<string> hiddenComponentTypes)
+        void HandleClickPanelToggle()
         {
-            OnTracingTargetVisibilityChanged?.Invoke( hiddenSystemType, hiddenComponentTypes);
+            OnPanelToggleClicked?.Invoke();
         }
 
-        public void SetHidden(bool isHidden)
+        public void SetPanelToggleActive(bool active)
         {
-            TracingWindowUtility.SetHidden(m_Root, isHidden);
-        }
-        void HandleChangedValuesOnlyToggled(bool changedValuesOnly)
-        {
-            OnChangedValuesOnlyToggled?.Invoke(changedValuesOnly);
+            m_PanelToggle?.EnableInClassList(TracingToolbarUssClasses.PanelToggleActive, active);
         }
 
-        void HandleFuzzyDiffThresholdChanged(float threshold)
+        // Keeps the "Targets: N (system) and M (component)" summary in sync with the persisted selection
+        internal void RefreshTargetSummary()
         {
-            OnFuzzyDiffThresholdChanged?.Invoke(threshold);
+            TracingTargetStore.CountSelected(out var systems, out var components);
+            SetTargetSummaryCounts(systems, components);
         }
 
-        void HandleSelectedDiffReasonsChanged(DiffInfo.DiffReasons selectedReasons)
+        void OnTargetsChanged(TracingTargetChanges change)
         {
-            OnSelectedDiffReasonsChanged?.Invoke(selectedReasons);
+            if ((change & TracingTargetChanges.Selection) != 0)
+                RefreshTargetSummary();
+        }
+
+        internal void SetTargetSummaryCounts(int systems, int components)
+        {
+            if (m_TargetSummarySystemCount != null)
+                m_TargetSummarySystemCount.text = systems.ToString();
+            if (m_TargetSummaryComponentCount != null)
+                m_TargetSummaryComponentCount.text = components.ToString();
+            // Recording needs at least one system AND one component selected
+            SetHasSelectedTargets(systems > 0 && components > 0);
+        }
+
+        void SetHasSelectedTargets(bool hasTargets)
+        {
+            if (m_EnableTracingButton == null)
+                return;
+            m_EnableTracingButton.SetEnabled(hasTargets);
+            m_EnableTracingButton.tooltip = hasTargets ? k_TooltipRecord : k_TooltipSelectTargetFirst;
         }
 
         void HandlePlaybackControlsTickChange (TickID tickID, FrameID frameID)
@@ -127,12 +163,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
         public void SetFilters(TracingViewFilters filters)
         {
             m_PlaybackControls?.SetDiffVisibilityResolver(filters == null ? null : diffInfo => filters.HasVisibleDiff(diffInfo));
-            if (filters == null)
-                return;
-            // The tick inspector can also toggle a diff tag, so re-sync the dropdown state.
-            m_TracingTargetFilter?.SetSelectedDiffReasons(filters.EnabledDiffReasons);
-            m_TracingTargetFilter?.SetChangedValuesOnly(filters.ChangedValuesOnly);
-            m_TracingTargetFilter?.SetFuzzyDiffThreshold(filters.FuzzyDiffThreshold);
         }
 
         void HandlePlaybackControlsFrameChange(FrameID frameID)
@@ -154,7 +184,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             TracingDataAccess.Config.Data.EnableTracing = m_TracingEnabled;
             if (!EditorApplication.isPaused && EditorApplication.isPlaying)
             {
-                m_TracingTargetFilter.SetEnabled(!m_TracingEnabled);
+                FilterPanel?.SetEnabled(!m_TracingEnabled);
             }
 
             if (!m_TracingEnabled && EditorApplication.isPlaying && !EditorApplication.isPaused)
@@ -204,6 +234,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             LoadTemplate();
             EditorApplication.playModeStateChanged += OnPlayModeStateChanged;
             EditorApplication.pauseStateChanged += OnPauseStateChanged;
+            TracingTargetStore.Changed += OnTargetsChanged;
             return m_Root;
         }
 
@@ -230,7 +261,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
                     ToggleEnabledToolbarComponents(true);
                 }
             }
-            SetHidden(false);
             return Task.CompletedTask;
         }
 
@@ -262,7 +292,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
         {
             m_PlaybackControls.SetEnabled(enabled);
             m_FrameFieldContainer.SetEnabled(enabled);
-            m_TracingTargetFilter.SetEnabled(enabled);
+            FilterPanel?.SetEnabled(enabled);
             m_ClearButton.SetEnabled(enabled);
         }
 
@@ -275,7 +305,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             var enabledTracingTargetFilterSelector = ResolvePauseTracingTargetEnabled(state, EditorApplication.isPlaying, TracingDataAccess.Config.Data.EnableTracing);
             if (enabledTracingTargetFilterSelector.HasValue)
             {
-                m_TracingTargetFilter.SetEnabled(enabledTracingTargetFilterSelector.Value);
+                FilterPanel?.SetEnabled(enabledTracingTargetFilterSelector.Value);
             }
         }
 
@@ -307,7 +337,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             switch (state)
             {
                 case PlayModeStateChange.ExitingEditMode:
-                    SetHidden(false);
                     ToggleEnabledToolbarComponents(false);
                     break;
                 case PlayModeStateChange.EnteredEditMode:
@@ -315,7 +344,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
                     {
                         ToggleEnabledToolbarComponents(true);
                     }
-                    m_TracingTargetFilter.SetEnabled(true);
+                    FilterPanel?.SetEnabled(true);
                     m_TracingEnabled = false;
                     TracingDataAccess.Config.Data.EnableTracing = m_TracingEnabled;
                     SetEnableTracingButtonClasses();
@@ -329,20 +358,14 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
                     TracingDataAccess.Config.Data.EnableTracing = m_TracingEnabled;
                     SetEnableTracingButtonClasses();
 
-                    if (EditorApplication.isPaused || !m_TracingEnabled)
-                    {
-                        m_TracingTargetFilter.SetEnabled(true);
-                    }
-                    else
-                    {
-                        m_TracingTargetFilter.SetEnabled(false);
-                    }
+                    FilterPanel?.SetEnabled(EditorApplication.isPaused || !m_TracingEnabled);
                     break;
             }
         }
 
         public override void Clear()
         {
+            m_PlaybackControls?.Reset();
             if (TracingDataAccess.Config.Data.EnableTracing)
             {
                 ToggleEnabledToolbarComponents(false);
@@ -353,7 +376,6 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
 
             m_FrameField.SetValueWithoutNotify(0);
             m_FrameTotalLabel.text = "/0";
-            m_PlaybackControls?.Reset();
             m_PlaybackControls?.SetEnabled(false);
             m_FrameField.UnregisterValueChangedCallback(HandleFrameInputChange);
             m_FrameFieldContainer.SetEnabled(false);
@@ -368,14 +390,13 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             m_PlaybackControls.OnSelectFrequency -= HandlePlaybackControlsSelectFrequency;
             m_PlaybackControls.OnChangeReplaySpeed -= HandlePlaybackControlsChangeReplaySpeed;
             m_PlaybackControls.OnClickPlay -= HandleClickPlay;
-            m_TracingTargetFilter.OnVisibilityTargetsChanged -= HandleVisibilityTargetsChanged;
-            m_TracingTargetFilter.OnSelectedDiffReasonsChanged -= HandleSelectedDiffReasonsChanged;
-            m_TracingTargetFilter.OnChangedValuesOnlyChanged -= HandleChangedValuesOnlyToggled;
-            m_TracingTargetFilter.OnFuzzyDiffThresholdChanged -= HandleFuzzyDiffThresholdChanged;
+            m_TargetSummaryButton.clicked -= SelectTracingTargetWindow.ShowWindow;
+            m_PanelToggle.clicked -= HandleClickPanelToggle;
             m_ClearButton.clicked -= HandleClickClear;
             m_FrameField.UnregisterValueChangedCallback(HandleFrameInputChange);
             EditorApplication.playModeStateChanged -= OnPlayModeStateChanged;
             EditorApplication.pauseStateChanged -= OnPauseStateChanged;
+            TracingTargetStore.Changed -= OnTargetsChanged;
         }
     }
 }

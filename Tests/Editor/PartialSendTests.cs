@@ -229,13 +229,15 @@ namespace Unity.Netcode.Tests
         }
 
         /// <summary>Builds a world with 64 ghosts in one chunk and a MinSnapshotPacketSize packet, so the chunk can't fit one snapshot.</summary>
-        static NativeArray<Entity> SetupOverfullChunk(NetCodeTestWorld testWorld, GhostOptimizationMode optimizationMode)
+        static NativeArray<Entity> SetupOverfullChunk(NetCodeTestWorld testWorld, GhostOptimizationMode optimizationMode, byte snapshotHistorySize = 0)
         {
             testWorld.Bootstrap(true);
 
             var ghostGameObject = new GameObject("PartialSendOverfullChunk");
             ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new PartialSendWideValueConverter();
-            ghostGameObject.AddComponent<GhostAuthoringComponent>().OptimizationMode = optimizationMode;
+            var ghostAuthoring = ghostGameObject.AddComponent<GhostAuthoringComponent>();
+            ghostAuthoring.OptimizationMode = optimizationMode;
+            ghostAuthoring.SnapshotHistorySize = snapshotHistorySize;
 
             Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
             testWorld.CreateWorlds(true, 1);
@@ -296,13 +298,12 @@ namespace Unity.Netcode.Tests
                 $"[diag: peakServerStartIndex={peakServerStartIndex}, serverChunkCount={observedChunkCount}]");
         }
 
-#if !NETCODE_SNAPSHOT_HISTORY_SIZE_6
-        // The zero-change re-arm timing depends on the default snapshot history depth.
         [Test, Description("After a constantly-changing static over-full chunk settles, every ghost must receive the final value and the chunk must then go quiet (zero-change re-armed).")]
         public void StaticOverfullChunk_ReArmsZeroChange_AfterChangesStop()
         {
             using var testWorld = new NetCodeTestWorld();
-            using var serverEntities = SetupOverfullChunk(testWorld, GhostOptimizationMode.Static);
+            // Pin history to max; the NETCODE_SNAPSHOT_HISTORY_SIZE_* defines would otherwise shift the send cadence.
+            using var serverEntities = SetupOverfullChunk(testWorld, GhostOptimizationMode.Static, (byte)GhostSystemConstants.MaxSnapshotHistorySize);
 
             // Phase 1: constant change to exercise the partial-send continuation path.
             for (int tick = 1; tick <= 64; ++tick)
@@ -346,7 +347,6 @@ namespace Unity.Netcode.Tests
                     $"Static ghost {i} kept receiving snapshots after coming to rest (zero-change was not re-armed).");
             }
         }
-#endif
 
         /// <summary>Count instantiated ghosts of the over-full-chunk type on the (single) client.</summary>
         static int CountClientGhosts(NetCodeTestWorld testWorld)

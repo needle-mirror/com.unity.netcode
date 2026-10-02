@@ -57,9 +57,9 @@ namespace Unity.Netcode.Generators
                     {
                         candidateSymbol = candidateMethodSymbol.ContainingType;
                         codeGenContext.ResetState();
-                        //codeGenContext.generatorName = RemotesFactory.GetRemoteMethodTypeName(candidateMethodSymbol);
+                        //codeGenContext.generatorName = GameObjectRPCFactory.GetRRPCMethodTypeName(candidateMethodSymbol);
 
-                        typeInfo = typeBuilder.BuildRemoteMethodTypeInformation(codeGenContext, candidateMethodSymbol, null);
+                        typeInfo = typeBuilder.BuildRPCMethodTypeInformation(codeGenContext, candidateMethodSymbol, null);
                     }
                 }
 

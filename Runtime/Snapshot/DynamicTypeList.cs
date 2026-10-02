@@ -3,7 +3,7 @@ using Unity.Entities;
 using Unity.Collections.LowLevel.Unsafe;
 using Unity.Collections;
 using System.Runtime.InteropServices;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 
 namespace Unity.Netcode
 {

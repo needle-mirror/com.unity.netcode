@@ -1,6 +1,6 @@
 using System;
 using System.Diagnostics;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 using Unity.Entities;
 using Unity.Collections;
 using Unity.Burst;
@@ -321,7 +321,7 @@ namespace Unity.Netcode
                                         continue;
 
                                     var dynamicDataBuffer = ghostSnapshotDynamicBufferArray[ent];
-                                    var dynamicDataAtTick = SetupDynamicDataAtTick(dataAtTick[ent], snapshotDataOffset, dynamicDataSize, maskBits, dynamicDataBuffer, out var bufLen);
+                                    var dynamicDataAtTick = SetupDynamicDataAtTick(dataAtTick[ent], snapshotDataOffset, dynamicDataSize, maskBits, dynamicDataBuffer, typeData.SnapshotHistorySize, out var bufLen);
                                     var prevBufLen = bufferAccessor.GetBufferLength(ent);
                                     if(prevBufLen != bufLen)
                                     {
@@ -497,7 +497,7 @@ namespace Unity.Netcode
                                         var roBufferAccessor = childChunk.Chunk.GetUntypedBufferAccessor(ref roDynamicComponentTypeHandle);
 
                                         var dynamicDataBuffer = ghostSnapshotDynamicBufferArray[rootEntity];
-                                        var dynamicDataAtTick = SetupDynamicDataAtTick(dataAtTick[rootEntity], snapshotDataOffset, dynamicDataSize, maskBits, dynamicDataBuffer, out var bufLen);
+                                        var dynamicDataAtTick = SetupDynamicDataAtTick(dataAtTick[rootEntity], snapshotDataOffset, dynamicDataSize, maskBits, dynamicDataBuffer, typeData.SnapshotHistorySize, out var bufLen);
                                         var prevBufLen = roBufferAccessor.GetBufferLength(childChunk.IndexInChunk);
                                         if (prevBufLen != bufLen)
                                         {
@@ -1385,7 +1385,7 @@ namespace Unity.Netcode
             }
 
             static SnapshotData.DataAtTick SetupDynamicDataAtTick(in SnapshotData.DataAtTick dataAtTick,
-                int snapshotOffset, int snapshotSize, int maskBits, in DynamicBuffer<SnapshotDynamicDataBuffer> ghostSnapshotDynamicBuffer, out int buffernLen)
+                int snapshotOffset, int snapshotSize, int maskBits, in DynamicBuffer<SnapshotDynamicDataBuffer> ghostSnapshotDynamicBuffer, int snapshotHistorySize, out int buffernLen)
             {
                 // Retrieve from the snapshot the buffer information and
                 var snapshotData = (int*)(dataAtTick.SnapshotBefore + snapshotOffset);
@@ -1393,7 +1393,7 @@ namespace Unity.Netcode
                 var dynamicDataOffset = snapshotData[1];
                 //The dynamic snapshot data is associated with the root entity not the children
                 var dynamicSnapshotDataBeforePtr = SnapshotDynamicBuffersHelper.GetDynamicDataPtr((byte*)ghostSnapshotDynamicBuffer.GetUnsafeReadOnlyPtr(),
-                    dataAtTick.BeforeIdx, ghostSnapshotDynamicBuffer.Length);
+                    dataAtTick.BeforeIdx, ghostSnapshotDynamicBuffer.Length, snapshotHistorySize);
                 //var dynamicSnapshotDataCapacity = SnapshotDynamicBuffersHelper.GetDynamicDataCapacity(SnapshotDynamicBuffersHelper.GetHeaderSize(),ghostSnapshotDynamicBuffer.Length);
                 var dynamicMaskSize = SnapshotDynamicBuffersHelper.GetDynamicDataChangeMaskSize(maskBits, bufLen);
 
@@ -1431,7 +1431,7 @@ namespace Unity.Netcode
                 int ghostChunkComponentTypesLength)
             {
                 // If we call this, toRestore length MUST be greater than 0
-                Assertions.Assert.IsTrue(toRestore.Length > 0);
+                UnityEngine.Assertions.Assert.IsTrue(toRestore.Length > 0);
 
                 int baseOffset = typeData.FirstComponent;
                 const GhostSendType requiredSendMask = GhostSendType.OnlyPredictedClients;

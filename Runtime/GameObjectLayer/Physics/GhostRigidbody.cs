@@ -1,7 +1,6 @@
-using System.Collections.Generic;
 using Unity.Entities;
 using Unity.Mathematics;
-using Unity.Transforms;
+using Unity.Netcode.PhysicsInternalAccess;
 using UnityEngine;
 
 namespace Unity.Netcode
@@ -67,6 +66,8 @@ namespace Unity.Netcode
 
     // TODO-next@physics colliders: After discussion with Alex, we'd need to investigate if we support multiple colliders on the same GO. https://unity.slack.com/archives/C06TQ917D/p1783008713374639?thread_ts=1783007827.433019&cid=C06TQ917D there's some physics optimisations users may want to do with this. We could potentially use a IBufferElementData for colliders.
     // TODO-release@physics: supporting runtime destroy/add of Rigidbody https://unity.slack.com/archives/C06TQ917D/p1783008599708409?thread_ts=1783007827.433019&cid=C06TQ917D Can't think of use cases for it. If users create a bug report for it, we can potentially use an IEnableable component for Rigidbody and make users "pre-add" GhostRigidbody on the GO to say "this can eventually have a Rigidbody attached to it".
+    // TODO-postRelease@physics: while we won't support joints for this mvp release, we'd want to eventually support those. A good example of a use case would be RV There Yet's truck winches. Where you can have a truck, balancing in emptiness tied to walls by winches, with players walking on it.
+    // TODO-next@physics: test 1000 ghosts with prediction switching (with 50 predicted ghosts). Kinematic might be too heavy for the 950 kinematic ghosts this would result into.
 
     /// <summary>
     /// GhostBehaviour to be able to predict and sync GameObject Rigidbodies. Add this to your GameObject through the netcode checkbox on your Rigidbody
@@ -82,17 +83,14 @@ namespace Unity.Netcode
     [RequireComponent(typeof(Rigidbody))]
     partial class GhostRigidbody : GhostBehaviour
     {
-        [HideInInspector]
-        internal Rigidbody m_AttachedRigidbody;
+        private Rigidbody m_AttachedRigidbody;
 
         GhostComponentRef<GhostRigidbodyData> m_Data;
         GhostComponentRef<GhostRigidbodyGameObjectTracker> m_RigidbodyTracker;
 
-        public override void Awake()
+        internal override void InternalOnGhostSpawn()
         {
-            base.Awake();
-            if (Ghost.IsPrefab())
-                return;
+            base.InternalOnGhostSpawn();
             m_AttachedRigidbody = GetComponent<Rigidbody>();
             var tracker = m_RigidbodyTracker.Value;
             tracker.Rigidbody.Value = m_AttachedRigidbody;
@@ -106,7 +104,7 @@ namespace Unity.Netcode
                     AngularVelocity = m_AttachedRigidbody.angularVelocity,
                     LinearVelocity = m_AttachedRigidbody.linearVelocity,
                     IsSleeping = m_AttachedRigidbody.IsSleeping(),
-                    // WakeCounter = m_AttachedRigidbody.wakeCounter, // TODO-next@physicsSleepWake
+                    WakeCounter = m_AttachedRigidbody.GetWakeCounterInternal(),
                 };
             }
         }

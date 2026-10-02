@@ -150,12 +150,12 @@ namespace Unity.Netcode
 
                 var ghostTypeCollection = stateEntityManager.GetBuffer<GhostCollectionPrefabSerializer>(ghostCollectionSingleton);
                 var snapshotSize = ghostTypeCollection[ghost.GhostType].SnapshotSize;
+                var snapshotHistorySize = ghostTypeCollection[ghost.GhostType].SnapshotHistorySize;
                 bool hasBuffers = ghostTypeCollection[ghost.GhostType].NumBuffers > 0;
 
                 if (ghost.SpawnType == GhostSpawnBuffer.Type.Interpolated)
                 {
                     entity = AddToDelayedSpawnQueue(ref stateEntityManager, m_DelayedInterpolatedGhostSpawnQueue, ghost, ref snapshotDataBuffer, ghostTypeCollection);
-
                     nonSpawnedGhosts.Add(new NonSpawnedGhostMapping { ghostId = ghost.GhostID, entity = entity });
                 }
                 else if (ghost.SpawnType == GhostSpawnBuffer.Type.Predicted)
@@ -163,10 +163,10 @@ namespace Unity.Netcode
                     // can it be spawned immediately?
                     if (!ghost.ClientSpawnTick.IsNewerThan(predictionTargetTick))
                     {
-                        // TODO: this could allow some time for the prefab to load before giving an error
                         if (prefabs[ghost.GhostType].GhostPrefab == Entity.Null)
                         {
-                            ReportMissingPrefab(ref stateEntityManager);
+                            entity = AddToDelayedSpawnQueue(ref stateEntityManager, m_DelayedPredictedGhostSpawnQueue, ghost, ref snapshotDataBuffer, ghostTypeCollection);
+                            nonSpawnedGhosts.Add(new NonSpawnedGhostMapping { ghostId = ghost.GhostID, entity = entity });
                             continue;
                         }
                         // Spawn directly
@@ -188,37 +188,35 @@ namespace Unity.Netcode
                         if (PrespawnHelper.IsPrespawnGhostId(ghost.GhostID))
                             ConfigurePrespawnGhost(ref stateEntityManager, entity, ghost);
                         var newBuffer = stateEntityManager.GetBuffer<SnapshotDataBuffer>(entity);
-                        newBuffer.ResizeUninitialized(snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+                        newBuffer.ResizeUninitialized(snapshotSize * snapshotHistorySize);
                         snapshotData = (byte*)newBuffer.GetUnsafePtr();
-                        stateEntityManager.SetComponentData(entity, new SnapshotData{SnapshotSize = snapshotSize, LatestIndex = 0});
+                        stateEntityManager.SetComponentData(entity, new SnapshotData{SnapshotSize = snapshotSize, SnapshotHistorySize = snapshotHistorySize, LatestIndex = 0});
                         spawnedGhosts.Add(new SpawnedGhostMapping{ghost = new SpawnedGhost{ghostId = ghost.GhostID, spawnTick = ghost.ServerSpawnTick}, entity = entity});
 
-                        UnsafeUtility.MemClear(snapshotData, snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+                        UnsafeUtility.MemClear(snapshotData, snapshotSize * snapshotHistorySize);
                         UnsafeUtility.MemCpy(snapshotData, (byte*)snapshotDataBuffer.GetUnsafeReadOnlyPtr() + ghost.DataOffset, snapshotSize);
                         if (hasBuffers)
                         {
                             //Resize and copy the associated dynamic buffer snapshot data
                             var snapshotDynamicBuffer = stateEntityManager.GetBuffer<SnapshotDynamicDataBuffer>(entity);
-                            var dynamicDataCapacity= SnapshotDynamicBuffersHelper.CalculateBufferCapacity(ghost.DynamicDataSize, out var _);
+                            var dynamicDataCapacity= SnapshotDynamicBuffersHelper.CalculateBufferCapacity(ghost.DynamicDataSize, out var _, snapshotHistorySize);
                             snapshotDynamicBuffer.ResizeUninitialized((int)dynamicDataCapacity);
                             var dynamicSnapshotData = (byte*)snapshotDynamicBuffer.GetUnsafePtr();
                             if(dynamicSnapshotData == null)
                                 throw new InvalidOperationException("snapshot dynamic data buffer not initialized but ghost has dynamic buffer contents");
 
-                            // Update the dynamic data header (uint[GhostSystemConstants.SnapshotHistorySize)]) by writing the used size for the current slot
+                            // Update the dynamic data header (uint[snapshotHistorySize]) by writing the used size for the current slot
                             // (for new spawned entity is 0). Is un-necessary to initialize all the header slots to 0 since that information is only used
                             // for sake of delta compression and, because that depend on the acked tick, only initialized and relevant slots are accessed in general.
                             // For more information about the layout, see SnapshotData.cs.
                             ((uint*)dynamicSnapshotData)[0] = ghost.DynamicDataSize;
-                            var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize();
+                            var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize);
                             UnsafeUtility.MemCpy(dynamicSnapshotData + headerSize, (byte*)snapshotDataBuffer.GetUnsafeReadOnlyPtr() + ghost.DataOffset + snapshotSize, ghost.DynamicDataSize);
                         }
                     }
                     else
                     {
-                        // Add to delayed spawning queue
                         entity = AddToDelayedSpawnQueue(ref stateEntityManager, m_DelayedPredictedGhostSpawnQueue, ghost, ref snapshotDataBuffer, ghostTypeCollection);
-
                         nonSpawnedGhosts.Add(new NonSpawnedGhostMapping { ghostId = ghost.GhostID, entity = entity });
                     }
                 }
@@ -229,25 +227,42 @@ namespace Unity.Netcode
             ghostEntityMap.AddClientSpawnedGhosts(spawnedGhosts.AsArray(), netDebug);
 
             spawnedGhosts.Clear();
+            var reQueueSpawns = new NativeQueue<DelayedSpawnGhost>(Allocator.Temp);
             while (m_DelayedInterpolatedGhostSpawnQueue.Count > 0 &&
                    !m_DelayedInterpolatedGhostSpawnQueue.Peek().clientSpawnTick.IsNewerThan(interpolationTargetTick))
             {
                 var ghost = m_DelayedInterpolatedGhostSpawnQueue.Dequeue();
-                if (TrySpawnFromDelayedQueue(ref state, ghost, GhostSpawnBuffer.Type.Interpolated, prefabs, ghostCollectionSingleton, out var entity))
+                if (TrySpawnFromDelayedQueue(ref state, ghost, GhostSpawnBuffer.Type.Interpolated, prefabs, ghostCollectionSingleton, out var entity, out bool wasDeleted))
                 {
                     spawnedGhosts.Add(new SpawnedGhostMapping { ghost = new SpawnedGhost { ghostId = ghost.ghostId, spawnTick = ghost.serverSpawnTick }, entity = entity, previousEntity = ghost.oldEntity });
                 }
+                else
+                {
+                    if (!wasDeleted)
+                        reQueueSpawns.Enqueue(ghost);
+                }
             }
+            while (reQueueSpawns.Count > 0)
+                m_DelayedInterpolatedGhostSpawnQueue.Enqueue(reQueueSpawns.Dequeue());
+
             while (m_DelayedPredictedGhostSpawnQueue.Count > 0 &&
                    !m_DelayedPredictedGhostSpawnQueue.Peek().clientSpawnTick.IsNewerThan(predictionTargetTick))
             {
                 var ghost = m_DelayedPredictedGhostSpawnQueue.Dequeue();
-                if (TrySpawnFromDelayedQueue(ref state, ghost, GhostSpawnBuffer.Type.Predicted, prefabs, ghostCollectionSingleton, out var entity))
+                if (TrySpawnFromDelayedQueue(ref state, ghost, GhostSpawnBuffer.Type.Predicted, prefabs, ghostCollectionSingleton, out var entity, out bool wasDeleted))
                 {
                     spawnedGhosts.Add(new SpawnedGhostMapping { ghost = new SpawnedGhost { ghostId = ghost.ghostId, spawnTick = ghost.serverSpawnTick }, entity = entity, previousEntity = ghost.oldEntity });
                 }
+                else
+                {
+                    if (!wasDeleted)
+                        reQueueSpawns.Enqueue(ghost);
+                }
             }
-            ghostEntityMap.UpdateClientSpawnedGhosts(spawnedGhosts.AsArray(), netDebug);
+            while (reQueueSpawns.Count > 0)
+                m_DelayedPredictedGhostSpawnQueue.Enqueue(reQueueSpawns.Dequeue());
+
+            ghostEntityMap.UpdateClientSpawnedGhosts(spawnedGhosts.AsArray());
 
             ghostCount.m_GhostCompletionCount[2] = m_InstanceCount.CalculateEntityCountWithoutFiltering();
         }
@@ -264,21 +279,10 @@ namespace Unity.Netcode
             });
         }
 
-        void ReportMissingPrefab(ref EntityManager entityManager)
-        {
-            SystemAPI.GetSingleton<NetDebug>().LogError($"Trying to spawn with a prefab which is not loaded");
-
-            // TODO: Use entityManager.AddComponentData(EntityQuery, T); when it's available.
-            using var entities = m_NetworkIdQuery.ToEntityArray(Allocator.Temp);
-            foreach (var entity in entities)
-            {
-                entityManager.AddComponentData(entity, new NetworkStreamRequestDisconnect {Reason = NetworkStreamDisconnectReason.BadProtocolVersion});
-            }
-        }
-
         unsafe Entity AddToDelayedSpawnQueue(ref EntityManager entityManager, NativeQueue<DelayedSpawnGhost> delayedSpawnQueue, in GhostSpawnBuffer ghost, ref NativeArray<SnapshotDataBuffer> snapshotDataBuffer, in DynamicBuffer<GhostCollectionPrefabSerializer> ghostTypeCollection)
         {
             var snapshotSize = ghostTypeCollection[ghost.GhostType].SnapshotSize;
+            var snapshotHistorySize = ghostTypeCollection[ghost.GhostType].SnapshotHistorySize;
             bool hasBuffers = ghostTypeCollection[ghost.GhostType].NumBuffers > 0;
 
             var entity = entityManager.CreateEntity();
@@ -291,53 +295,55 @@ namespace Unity.Netcode
                 ConfigurePrespawnGhost(ref entityManager, entity, ghost);
 
             var newBuffer = entityManager.AddBuffer<SnapshotDataBuffer>(entity);
-            newBuffer.ResizeUninitialized(snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+            newBuffer.ResizeUninitialized(snapshotSize * snapshotHistorySize);
             var snapshotData = (byte*)newBuffer.GetUnsafePtr();
             //Add also the SnapshotDynamicDataBuffer if the entity has buffers to copy the dynamic contents
             if (hasBuffers)
                 entityManager.AddBuffer<SnapshotDynamicDataBuffer>(entity);
-            entityManager.AddComponentData(entity, new SnapshotData { SnapshotSize = snapshotSize, LatestIndex = 0 });
+            entityManager.AddComponentData(entity, new SnapshotData { SnapshotSize = snapshotSize, SnapshotHistorySize = snapshotHistorySize, LatestIndex = 0 });
 
             delayedSpawnQueue.Enqueue(new GhostSpawnSystem.DelayedSpawnGhost { ghostId = ghost.GhostID, ghostType = ghost.GhostType, clientSpawnTick = ghost.ClientSpawnTick, serverSpawnTick = ghost.ServerSpawnTick, oldEntity = entity, predictedSpawnEntity = ghost.PredictedSpawnEntity });
 
-            UnsafeUtility.MemClear(snapshotData, snapshotSize * GhostSystemConstants.SnapshotHistorySize);
+            UnsafeUtility.MemClear(snapshotData, snapshotSize * snapshotHistorySize);
             UnsafeUtility.MemCpy(snapshotData, (byte*)snapshotDataBuffer.GetUnsafeReadOnlyPtr() + ghost.DataOffset, snapshotSize);
             if (hasBuffers)
             {
                 //Resize and copy the associated dynamic buffer snapshot data
                 var snapshotDynamicBuffer = entityManager.GetBuffer<SnapshotDynamicDataBuffer>(entity);
-                var dynamicDataCapacity = SnapshotDynamicBuffersHelper.CalculateBufferCapacity(ghost.DynamicDataSize, out var _);
+                var dynamicDataCapacity = SnapshotDynamicBuffersHelper.CalculateBufferCapacity(ghost.DynamicDataSize, out var _, snapshotHistorySize);
                 snapshotDynamicBuffer.ResizeUninitialized((int)dynamicDataCapacity);
                 var dynamicSnapshotData = (byte*)snapshotDynamicBuffer.GetUnsafePtr();
                 if (dynamicSnapshotData == null)
                     throw new InvalidOperationException("snapshot dynamic data buffer not initialized but ghost has dynamic buffer contents");
 
-                // Update the dynamic data header (uint[GhostSystemConstants.SnapshotHistorySize)]) by writing the used size for the current slot
+                // Update the dynamic data header (uint[snapshotHistorySize]) by writing the used size for the current slot
                 // (for new spawned entity is 0). Is un-necessary to initialize all the header slots to 0 since that information is only used
                 // for sake of delta compression and, because that depend on the acked tick, only initialized and relevant slots are accessed in general.
                 // For more information about the layout, see SnapshotData.cs.
                 ((uint*)dynamicSnapshotData)[0] = ghost.DynamicDataSize;
-                var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize();
+                var headerSize = SnapshotDynamicBuffersHelper.GetHeaderSize(snapshotHistorySize);
                 UnsafeUtility.MemCpy(dynamicSnapshotData + headerSize, (byte*)snapshotDataBuffer.GetUnsafeReadOnlyPtr() + ghost.DataOffset + snapshotSize, ghost.DynamicDataSize);
             }
 
             return entity;
         }
 
-        unsafe bool TrySpawnFromDelayedQueue(ref SystemState state, in DelayedSpawnGhost ghost, GhostSpawnBuffer.Type spawnType, in NativeArray<GhostCollectionPrefab> prefabs, Entity ghostCollectionSingleton, out Entity entity)
+        unsafe bool TrySpawnFromDelayedQueue(ref SystemState state, in DelayedSpawnGhost ghost, GhostSpawnBuffer.Type spawnType, in NativeArray<GhostCollectionPrefab> prefabs, Entity ghostCollectionSingleton, out Entity entity, out bool wasDeleted)
         {
             entity = Entity.Null;
+            wasDeleted = false;
             var entityManager = state.EntityManager;
 
-            // TODO: this could allow some time for the prefab to load before giving an error
+            // This ghost is not ready to be spawned (not loaded yet or was unloaded)
             if (prefabs[ghost.ghostType].GhostPrefab == Entity.Null)
+                return false;
+
+            // Entity has been destroyed while it was in the queue
+            if (!entityManager.HasComponent<GhostInstance>(ghost.oldEntity))
             {
-                ReportMissingPrefab(ref entityManager);
+                wasDeleted = true;
                 return false;
             }
-            //Entity has been destroyed meawhile it was in the queue
-            if (!entityManager.HasComponent<GhostInstance>(ghost.oldEntity))
-                return false;
 
             // Spawn actual entity
             entity = SpawnGhost(ref state, ghost.predictedSpawnEntity, ghost.ghostType, prefabs);

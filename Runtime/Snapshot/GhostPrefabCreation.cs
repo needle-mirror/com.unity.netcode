@@ -115,10 +115,11 @@ namespace Unity.Netcode
     }
 
     /// <summary>
-    /// By default, single host world mode <b>enables</b> interpolation smoothing (via the <see cref="HostTransformInterpolationSystem"/>).
-    /// However, if you're confident that the <see cref="ClientServerTickRate.SimulationTickRate"/> will align with the build target's vSync render rate,
-    /// (for example; when targeting specific consoles and mobile devices), you can disable interpolation entirely via this setting,
+    /// Single host world mode can do interpolation smoothing via the <see cref="HostTransformInterpolationSystem"/>. It's disabled per prefab by default.
+    /// If you're confident that the <see cref="ClientServerTickRate.SimulationTickRate"/> will align with the build target's vSync render rate,
+    /// (for example; when targeting specific consoles and mobile devices), you can keep it disabled entirely via this setting,
     /// removing the CPU and memory overhead of caching transform state and performing interpolation.
+    /// Else if you see stuttering issues, you can enable this.
     /// </summary>
     [MovedFrom(true, "Unity.NetCode")]
     public enum SingleWorldHostInterpolationMode
@@ -143,6 +144,11 @@ namespace Unity.Netcode
     [MovedFrom(true, "Unity.NetCode")]
     public static class GhostPrefabCreation
     {
+        //RFC 9562 and 4122 define a UUID5 as SHA-1(namespace UUID | name), so we're using this string, which is the
+        //asset GUID of this script with some extra dashes, as the "namespace", in order to recognize
+        //"ghost types created by this netcode file"
+        const string k_UUID5Prefix = "f17641b8-279a-94b1-1b84-487e72d49ab5";
+
         /// <summary>
         /// Configuration used to create a ghost prefab.
         /// </summary>
@@ -167,6 +173,16 @@ namespace Unity.Netcode
             /// Denotes the max send frequency of a ghost, similar to <see cref="GhostSendSystemData.MinSendImportance"/>.
             /// </summary>
             public byte MaxSendRate;
+            /// <summary>
+            /// The number of snapshot history slots to store for this ghost type. 0 (the default) uses the global
+            /// <see cref="GhostSystemConstants.SnapshotHistorySize"/> (driven by the <c>NETCODE_SNAPSHOT_HISTORY_SIZE_*</c>
+            /// scripting defines); any other value is used as-is, though clamped to
+            /// <see cref="GhostSystemConstants.MinSnapshotHistorySize"/> and <see cref="GhostSystemConstants.MaxSnapshotHistorySize"/>.
+            /// Lower values save memory on both client and server at the cost of weaker delta-compression; see
+            /// <see cref="GhostSystemConstants.CalculateRecommendedSnapshotHistorySize"/> for a recommended value based on
+            /// <see cref="MaxSendRate"/>.
+            /// </summary>
+            public byte SnapshotHistorySize;
             /// <summary>
             /// The ghost modes this prefab can be instantiated as. If for example set the Interpolated it is not possible to use this prefab for prediction.
             /// </summary>
@@ -310,6 +326,17 @@ namespace Unity.Netcode
                 (hash128.Value.y & (~0xf000u)) | 0x5000u, // Set version to 5
                 (hash128.Value.z & (0x3fffffffu)) | 0x80000000u, // Set upper bits to 1 and 0
                 hash128.Value.w);
+        }
+
+        /// <summary>
+        /// Computes a UUID5 compliant <see cref="Hash128"/> from a prefab asset GUID
+        /// </summary>
+        /// <param name="prefabGuid">The asset GUID of the prefab.</param>
+        /// <returns>A UUID5 compliant hash, usable as <see cref="Config.UUID5GhostType"/>.</returns>
+        internal static Hash128 UUID5FromPrefabGuid(string prefabGuid)
+        {
+            var uuid5 = new SHA1($"{k_UUID5Prefix}{prefabGuid}");
+            return ConvertHash128ToUUID5(uuid5.ToHash128());
         }
 
         private static bool ValidateIsUUID5(this ref GhostType ghostType)
@@ -496,6 +523,12 @@ namespace Unity.Netcode
             // Store importance, supported modes, default mode and name in the meta data blob asset
             root.Importance = ghostConfig.Importance;
             root.MaxSendRate = ghostConfig.MaxSendRate;
+            // Resolve the historySize and store it in the blob meta data blob asset.
+            // Needs to be stored to ensure the client and server compute the same hash value.
+            var resolvedHistorySize = GhostSystemConstants.ResolveSnapshotHistorySize(ghostConfig.SnapshotHistorySize);
+            if (ghostConfig.SnapshotHistorySize != 0 && resolvedHistorySize != ghostConfig.SnapshotHistorySize)
+                UnityEngine.Debug.LogError($"Ghost '{ghostConfig.Name}' has a SnapshotHistorySize of {ghostConfig.SnapshotHistorySize}, outside the supported range [{GhostSystemConstants.MinSnapshotHistorySize}, {GhostSystemConstants.MaxSnapshotHistorySize}]; auto-corrected to {resolvedHistorySize}.");
+            root.SnapshotHistorySize = (byte)resolvedHistorySize;
             root.SupportedModes = GhostPrefabBlobMetaData.GhostMode.Both;
             root.DefaultMode = GhostPrefabBlobMetaData.GhostMode.Interpolated;
             root.SingleWorldHostInterpolationSmoothing = ghostConfig.SingleWorldHostInterpolationSmoothing;
@@ -986,7 +1019,7 @@ namespace Unity.Netcode
             }
             else
             {
-                var uuid5 = new SHA1($"f17641b8-279a-94b1-1b84-487e72d49ab5{config.Name}");
+                var uuid5 = new SHA1($"{k_UUID5Prefix}{config.Name}");
                 // I need an unique identifier and should not clash with any loaded prefab, use uuid5 with a namespace + ghost name
                 ghostType = GhostType.FromHash128(ConvertHash128ToUUID5(uuid5.ToHash128()));
             }
@@ -1047,10 +1080,13 @@ namespace Unity.Netcode
 #if NETCODE_DEBUG
             for (int i = 0; i < codePrefabs.Length; ++i)
             {
+                // Skip checking stale entity prefabs in case it was deleted earlier
+                if (!entityManager.Exists(codePrefabs[i].entity))
+                    continue;
                 var ghostType = entityManager.GetComponentData<GhostType>(prefab);
                 if (entityManager.GetComponentData<GhostType>(codePrefabs[i].entity) == ghostType)
                 {
-                    throw new InvalidOperationException($"Duplicate ghost prefab with name:{config.Name} type:{ghostType.ToFixedString()} found, all ghost prefabs must have a unique name");
+                    throw new InvalidOperationException($"Duplicate ghost prefab with name:{config.Name} type:{ghostType.ToFixedString()} found, all ghost prefabs must have a unique GhostType (derived from the prefab asset GUID when available, otherwise from the ghost name)");
                 }
             }
 #endif

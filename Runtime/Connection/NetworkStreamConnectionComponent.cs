@@ -152,7 +152,7 @@ namespace Unity.Netcode
     }
 
     /// <inheritdoc cref="DisconnectReason"/>
-    /// <remarks>Maps directly to <see cref="DisconnectReason"/>, with NetCode specific additions.</remarks>
+    /// <remarks>Maps directly to <see cref="DisconnectReason"/>, with Netcode specific additions.</remarks>
     [MovedFrom(true, "Unity.NetCode")]
     public enum NetworkStreamDisconnectReason
     {
@@ -164,25 +164,25 @@ namespace Unity.Netcode
         MaxConnectionAttempts = DisconnectReason.MaxConnectionAttempts,
         /// <inheritdoc cref="DisconnectReason.ClosedByRemote"/>
         ClosedByRemote = DisconnectReason.ClosedByRemote,
-        /// <summary>NetCode-specific: Denotes that we've detected an unknown or unexpected ghost hash, implying that this is an incompatible server/client pair.</summary>
+        /// <summary>Netcode-specific: Denotes that we've detected an unknown or unexpected ghost hash, implying that this is an incompatible server/client pair.</summary>
         BadProtocolVersion = 4,
-        /// <summary>NetCode-specific: Denotes that we've detected a hash miss-match in an RPC, or an unknown RPC. Implies that this is an incompatible server/client pair.</summary>
+        /// <summary>Netcode-specific: Denotes that we've detected a hash miss-match in an RPC, or an unknown RPC. Implies that this is an incompatible server/client pair.</summary>
         InvalidRpc = 5,
         /// <inheritdoc cref="DisconnectReason.AuthenticationFailure"/>
         AuthenticationFailure = DisconnectReason.AuthenticationFailure,
         /// <inheritdoc cref="DisconnectReason.ProtocolError"/>
         ProtocolError = DisconnectReason.ProtocolError,
         /// <summary>
-        /// NetCode-specific: Denotes that the client's internal netcode logic has failed to send the
+        /// Netcode-specific: Denotes that the client's internal netcode logic has failed to send the
         /// <see cref="RequestProtocolVersionHandshake"/> to the server within the given <see cref="ClientServerTickRate.HandshakeApprovalTimeoutMS"/>.
         /// </summary>
         /// <remarks>Is your approval timeout too short? If not, may indicate a netcode error.</remarks>
         HandshakeTimeout = 100,
-        /// <summary>NetCode-specific: Denotes that the client has failed approval, by inputting invalid credentials.</summary>
+        /// <summary>Netcode-specific: Denotes that the client has failed approval, by inputting invalid credentials.</summary>
         /// <remarks>Must be invoked by your own code, when handling <see cref="IApprovalRpcCommand"/> RPCs.</remarks>
         ApprovalFailure = 101,
         /// <summary>
-        /// NetCode-specific: Denotes that the client has failed to be approved by the server within the given
+        /// Netcode-specific: Denotes that the client has failed to be approved by the server within the given
         /// <see cref="ClientServerTickRate.HandshakeApprovalTimeoutMS"/>.
         /// </summary>
         /// <remarks>In other words: The client failed to send a <see cref="IApprovalRpcCommand"/> RPC when asked to.</remarks>
@@ -191,7 +191,7 @@ namespace Unity.Netcode
 
     /// <summary>
     /// An optional cleanup component that can be added to a newly created connection to monitor its state changes.
-    /// Must be added and removed by the gameplay logic. When the <see cref="ConnectionState"/> is present, the NetCode package
+    /// Must be added and removed by the gameplay logic. When the <see cref="ConnectionState"/> is present, the Netcode package
     /// will update the component when the connection state changes.
     /// By adding the ConnectionState state component, the connection <see cref="NetworkId"/> and <see cref="DisconnectReason"/>
     /// are retained until the game don't remove the state component.

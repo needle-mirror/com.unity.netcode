@@ -8,6 +8,10 @@ Host migration in Netcode for Entities uses [Unity Gaming Services](https://unit
 
 Host migration is the process of transferring the responsibilities of the host role from one client to another with minimal gameplay disruption. In Netcode for Entities, host migration requires using [Unity Gaming Services](https://unity.com/solutions/gaming-services), specifically the [Unity Lobby service](https://docs.unity.com/ugs/manual/lobby/manual/unity-lobby-service), [Unity Relay](https://docs.unity.com/ugs/en-us/manual/relay/manual/introduction), and [Unity Authentication](https://docs.unity.com/ugs/en-us/manual/authentication/manual/overview). This requires your project to be linked to a project in the [Unity Cloud Dashboard](https://cloud.unity.com/).
 
+The host migration API itself doesn't depend on these services: it gathers and deploys game state, and leaves host election and connection setup to your project. Lobby and Relay are the only combination that Netcode for Entities supports and documents, and the rest of this documentation assumes you use them.
+
+Host migration also requires you to manage connections yourself, so you must disable auto connect. Netcode for Entities enables auto connect by default. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
+
 For a complete list of host migration requirements, refer to the [Host migration requirements page](host-migration-requirements.md). You can also refer to the [Host migration in Asteroids sample](host-migration-sample.md) for an example implementation of host migration.
 
 ## Host migration process

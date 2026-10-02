@@ -100,7 +100,7 @@ namespace Unity.Netcode
         /// <summary>
         /// The ghost modes supported by this ghost. This will perform some more optimizations at authoring time but make it impossible to change ghost mode at runtime.
         /// </summary>
-        [Tooltip("Every `GhostMode` supported by this ghost. Setting this to either 'Predicted' or 'Interpolated' will allow NetCode to perform some more optimizations at authoring time. However, it makes it impossible to change ghost mode at runtime.")]
+        [Tooltip("Every `GhostMode` supported by this ghost. Setting this to either 'Predicted' or 'Interpolated' will allow Netcode to perform some more optimizations at authoring time. However, it makes it impossible to change ghost mode at runtime.")]
         public GhostModeMask SupportedGhostModes = GhostModeMask.All;
         /// <summary>
         /// This setting is only for optimization, the ghost will be sent when modified regardless of this setting.
@@ -154,10 +154,32 @@ namespace Unity.Netcode
         public byte MaxSendRate;
 
         /// <summary>
+        ///     Denotes the number of snapshot history slots stored for this ghost type, on both the server (per-connection,
+        ///     per-chunk delta-compression baselines) and the client (the received-snapshot ring buffer).
+        ///     <c>0</c> (the default) uses the global <see cref="GhostSystemConstants.SnapshotHistorySize"/>
+        ///     (driven by the <c>NETCODE_SNAPSHOT_HISTORY_SIZE_*</c> scripting defines); any other value is used as-is,
+        ///     clamped to <see cref="GhostSystemConstants.MinSnapshotHistorySize"/> and <see cref="GhostSystemConstants.MaxSnapshotHistorySize"/>.
+        /// </summary>
+        /// <remarks>
+        ///     Lower this to save memory when you have many ghosts of this type.
+        ///     Particularly useful when <see cref="MaxSendRate"/> and/or <see cref="ClientServerTickRate.NetworkTickRate"/> is low.
+        ///     The trade-off is weaker delta-compression: with fewer slots, the server is more likely to have overwritten
+        ///     an acked baseline before the client's ack arrives (at high round-trip-time or high send rate), which means
+        ///     the baseline-based delta-compression will fail to find a valid (i.e. acked) baseline, causing a full resend
+        ///     occasionally. See <see cref="GhostSystemConstants.CalculateRecommendedSnapshotHistorySize"/> for recommendations.
+        /// </remarks>
+        [Tooltip(@"Snapshot history slots for this ghost type, on the server (delta-compression baselines) and client (snapshot ring buffer).
+
+<b>0</b> (default) uses <b>GhostSystemConstants.SnapshotHistorySize</b> (32, or your <b>NETCODE_SNAPSHOT_HISTORY_SIZE_*</b> define). Other values are clamped to <b>[4, 32]</b>.
+
+<i>Lower this to save memory with many ghosts, especially ones sent well below 60Hz. Too low and the server overwrites baselines before acks arrive, forcing larger snapshots — cover your worst-case RTT plus five slots.</i>")]
+        public byte SnapshotHistorySize;
+
+        /// <summary>
         /// When hosting a game via the <b>Single World</b> option, partial ticks cannot be performed.
         /// Therefore, when there is a mismatch between the <see cref="ClientServerTickRate.SimulationTickRate"/> and the render rate,
         /// jittery movement will be visible.
-        /// To solve that, this option is enabled by default, which adds the <see cref="NetcodeSmoothHostLocalToWorld"/>
+        /// To solve that, you can enable this option, which adds the <see cref="NetcodeSmoothHostLocalToWorld"/>
         /// component to this ghost prefab, causing interpolation-based smoothing to be applied to the ghost's LocalToWorld.
         /// When not hosting, this component will not be added, and this option has no effect.
         /// </summary>
@@ -165,8 +187,8 @@ namespace Unity.Netcode
         /// Note: Interpolation smoothing introduces roughly half a ticks worth of render latency to the ghost, in a mechanism
         /// that is similar to the interpolation window in binary worlds.
         /// </remarks>
-        [Tooltip("When interpolation is enabled (the default), adds the <b>NetcodeSmoothHostLocalToWorld</b> component to this ghost prefab when playing in single world host mode, causing interpolation-based smoothing to be applied to the ghost's <b>LocalToWorld</b>. Otherwise, has no impact.\n\n<i>Note: Interpolation smoothing introduces roughly half a ticks worth of render latency, on average.</i>")]
-        public SingleWorldHostInterpolationMode SingleWorldHostInterpolationSmoothing = SingleWorldHostInterpolationMode.Interpolate;
+        [Tooltip("When interpolation is enabled, adds the <b>NetcodeSmoothHostLocalToWorld</b> component to this ghost prefab when playing in single world host mode, causing interpolation-based smoothing to be applied to the ghost's <b>LocalToWorld</b>. Otherwise, has no impact.\n\n<i>Note: Interpolation smoothing introduces roughly half a ticks worth of render latency, on average.</i>")]
+        public SingleWorldHostInterpolationMode SingleWorldHostInterpolationSmoothing = SingleWorldHostInterpolationMode.Disabled;
 
         internal bool SupportsSendTypeOptimization => SupportedGhostModes != GhostModeMask.All || DefaultGhostMode == GhostMode.OwnerPredicted;
 
@@ -218,7 +240,14 @@ namespace Unity.Netcode
                 var guid = UnityEditor.AssetDatabase.AssetPathToGUID(assetPath);
                 prefabId = guid;
             }
+
+            OnValidateGhostSettings();
         }
+
+        /// <summary>
+        /// Extension point for editor-time validation specific to a settings subclass.
+        /// </summary>
+        private protected virtual void OnValidateGhostSettings() { }
 #endif
 
         /// <summary>
@@ -236,6 +265,7 @@ namespace Unity.Netcode
                 Name = ghostName,
                 Importance = Importance,
                 MaxSendRate = MaxSendRate,
+                SnapshotHistorySize = SnapshotHistorySize,
                 SupportedGhostModes = SupportedGhostModes,
                 DefaultGhostMode = DefaultGhostMode,
                 // Prevent `OptimizationMode.Static` when using `GhostGroup`.

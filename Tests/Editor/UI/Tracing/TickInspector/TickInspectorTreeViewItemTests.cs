@@ -88,12 +88,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
             Assert.That(tags.Count, Is.EqualTo(2), "each reason on the row gets its own tag");
 
             // Render order follows the declared reason order, so ComponentData comes before SystemOrder.
-            Assert.That(tags[0].text, Is.EqualTo("Component data"));
+            Assert.That(tags[0].text, Is.EqualTo("Component Data"));
             Assert.That(tags[0].ClassListContains(TickInspectorUssClasses.TreeViewItemDiffTagDeselected), Is.True,
                 "a deselected reason still shows, marked grey");
             Assert.That(tags[0].ClassListContains(TickInspectorUssClasses.TreeViewItemDiffTagSelected), Is.False);
 
-            Assert.That(tags[1].text, Is.EqualTo("System order"));
+            Assert.That(tags[1].text, Is.EqualTo("System Order"));
             Assert.That(tags[1].ClassListContains(TickInspectorUssClasses.TreeViewItemDiffTagSelected), Is.True,
                 "a selected reason is marked red");
             Assert.That(tags[1].ClassListContains(TickInspectorUssClasses.TreeViewItemDiffTagDeselected), Is.False);
@@ -118,12 +118,12 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             item.SetNode(node, collapsed: true);
             simulate.FrameUpdate();
-            Assert.That(VisibleTags(item).ConvertAll(t => t.text), Is.EqualTo(new List<string> { "Component data", "System order" }),
+            Assert.That(VisibleTags(item).ConvertAll(t => t.text), Is.EqualTo(new List<string> { "Component Data", "System Order" }),
                 "a collapsed row stands in for its hidden children");
 
             item.SetNode(node);
             simulate.FrameUpdate();
-            Assert.That(VisibleTags(item).ConvertAll(t => t.text), Is.EqualTo(new List<string> { "System order" }),
+            Assert.That(VisibleTags(item).ConvertAll(t => t.text), Is.EqualTo(new List<string> { "System Order" }),
                 "once expanded, the child rows carry their own reasons again");
         }
 
@@ -195,7 +195,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.Tests
 
             var tags = VisibleTags(item);
             Assert.That(tags.Count, Is.EqualTo(1));
-            Assert.That(tags[0].text, Is.EqualTo("Missing system"));
+            Assert.That(tags[0].text, Is.EqualTo("Missing System"));
         }
 
         [Test]

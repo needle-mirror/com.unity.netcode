@@ -5,8 +5,8 @@
     xmlns:editor="UnityEditor.UIElements"
     xsi:noNamespaceSchemaLocation="../../../../../UIElementsSchema/UIElements.xsd">
 
-    <engine:VisualElement name="tracing-type" class="tracing-toolbar__tracing-filter__row__icon" />
-    <engine:Label name="name" class="tracing-toolbar__tracing-filter__row__label" />
-    <engine:VisualElement name="info" class="tracing-toolbar__tracing-filter__row__info" />
-    <engine:Button name="toggle" class="tracing-toolbar__tracing-filter__row__toggle" />
+    <engine:VisualElement name="tracing-type" class="tracing-filter-panel__row__icon" />
+    <engine:Label name="name" class="tracing-filter-panel__row__label" />
+    <engine:VisualElement name="info" class="tracing-filter-panel__row__info" />
+    <engine:Button name="toggle" class="tracing-filter-panel__row__toggle" />
 </engine:UXML>

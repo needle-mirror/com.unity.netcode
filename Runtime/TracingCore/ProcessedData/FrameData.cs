@@ -40,6 +40,7 @@ namespace Unity.Netcode.Tracing
         public NativeHashMap<TickID, TickData> PerTickData;
         public float m_CurrentDeltaTimeSeconds;
         public DiffInfo DiffInfo;
+        public bool ReceivedSnapshot;
 
         public FrameData(float deltaTime)
         {
@@ -47,6 +48,7 @@ namespace Unity.Netcode.Tracing
             PerTickData = new(0, Allocator.Persistent);
             TickIDs = new(0, Allocator.Persistent);
             DiffInfo = default;
+            ReceivedSnapshot = false;
         }
 
         public void Dispose()

@@ -2,7 +2,7 @@
 
 This is a summary of the changes present in Netcode For Entities version 1.0.
 
-For a full list of changes, see the [Changelog](xref:changelog). For information on how to upgrade to version 1.0, see the [Upgrade guide](upgrade-guide.md).
+For a full list of changes, refer to the [Changelog](xref:changelog). For information about upgrading to version 1.0, refer to [Upgrading from Entities 0.51 to 1.0](https://docs.unity3d.com/Packages/com.unity.netcode@1.12/manual/upgrade-guide.html) in the version 1.12 documentation.
 
 ## Added
 
@@ -40,5 +40,5 @@ For a full list of changes, see the [Changelog](xref:changelog). For information
 
 ## Further information
 
-* [Upgrade guide](upgrade-guide.md)
+* [Upgrade from 1.x to 7.x](upgrade-guide.md)
 * [Changelog](xref:changelog)

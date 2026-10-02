@@ -5,7 +5,7 @@ using Unity.Collections;
 using Unity.Entities;
 using Unity.Netcode.LowLevel.StateSave;
 using Unity.Profiling;
-using Unity.Assertions;
+using UnityEngine.Assertions;
 
 namespace Unity.Netcode.Tracing
 {
@@ -124,6 +124,12 @@ namespace Unity.Netcode.Tracing
                 processedWorldData.PerFrameData.Add(rawData.frame, frameData);
                 if (!processedWorldData.FrameIDs.Contains(rawData.frame))
                     processedWorldData.FrameIDs.Add(rawData.frame);
+            }
+
+            if (rawData.snapshotReceivedThisFrame && !frameData.ReceivedSnapshot)
+            {
+                frameData.ReceivedSnapshot = true;
+                processedWorldData.PerFrameData[rawData.frame] = frameData;
             }
 
             TickData tickData = default;

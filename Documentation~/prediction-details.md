@@ -166,3 +166,7 @@ It this behaviour is necessary, prefer removing or re-adding the component befor
 is received from the server.
 The problem with improper restored data from the backup (and thus continuation) can be fixed by forcing the ghost to rollback to the oldest received snapshot and re-simulate. While this not guarantee
 that the value calculated will be the same (becasue other ghosts and data are not rollback) will do a better job in preserving the ghost state.
+
+## Additional resources
+
+- [Prediction Tracing Tool](testing/prediction-tracing-tool.md)

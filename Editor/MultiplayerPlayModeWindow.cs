@@ -349,7 +349,7 @@ Denotes that the server driver is closed i.e. not currently listening.
                     {
                         GUI.color = Color.white;
                         DrawSeparator();
-                        EditorGUILayout.HelpBox("No NetCode worlds exist yet.", MessageType.Info);
+                        EditorGUILayout.HelpBox("No Netcode worlds exist yet.", MessageType.Info);
                     }
                     else if (numWorldsDisplayed > k_MaxWorldsToDisplay)
                     {
@@ -361,7 +361,7 @@ Denotes that the server driver is closed i.e. not currently listening.
                 {
                     DrawSeparator();
                     GUI.color = Color.grey;
-                    GUILayout.Label("\nEnter playmode to view data and controls for NetCode-related worlds.\n");
+                    GUILayout.Label("\nEnter playmode to view data and controls for Netcode-related worlds.\n");
                     DrawSeparator();
                 }
             }

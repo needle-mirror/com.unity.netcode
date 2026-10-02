@@ -36,7 +36,7 @@ namespace Unity.Netcode.Tests
 
             Assert.AreEqual(1, PredictionCallbackHelper.ClientInstances.Count, "sanity check failed");
             Assert.AreEqual(1, PredictionCallbackHelper.ServerInstances.Count, "sanity check failed");
-            Assert.IsFalse(clientObj.Ghost.IsPredictedGhost);
+            Assert.IsFalse(clientObj.Ghost.CanWriteState);
 
             //this is interpolated, so we should be 2/3 ticks behind
             Assert.IsTrue(math.abs(serverObj.transform.position.x - clientObj.transform.position.x - 3f) <= 1e-4f, $"client: {clientObj.transform.position.x}, server: {serverObj.transform.position.x}");
@@ -50,7 +50,7 @@ namespace Unity.Netcode.Tests
             Assert.IsTrue(success, "Failed to switch ghost to predicted mode");
             await testWorld.TickMultipleAsync(1);
             //Check that the object is actually converted to predicted ghost and no interpolation is actually applied.
-            Assert.IsTrue(clientObj.Ghost.IsPredictedGhost);
+            Assert.IsTrue(clientObj.Ghost.CanWriteState);
             if (useInstanceAPI)
                 success = clientObj.Ghost.ConvertToInterpolated();
             else
@@ -59,7 +59,7 @@ namespace Unity.Netcode.Tests
             Assert.IsFalse(clientObj.Ghost.World.EntityManager.HasComponent<SwitchPredictionSmoothing>(clientObj.Ghost.Entity));
             await testWorld.TickMultipleAsync(1);
             //Check that the object is actually converted to predicted ghost and no interpolation is actually applied.
-            Assert.IsFalse(clientObj.Ghost.IsPredictedGhost, "ghost shouldn't be predicted");
+            Assert.IsFalse(clientObj.Ghost.CanWriteState, "ghost shouldn't be predicted");
             Assert.IsFalse(clientObj.Ghost.World.EntityManager.HasComponent<SwitchPredictionSmoothing>(clientObj.Ghost.Entity));
             //Check that the object is actually converted to predicted ghost and no interpolation is actually applied.
             if (useInstanceAPI)

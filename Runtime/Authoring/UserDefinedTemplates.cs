@@ -1,4 +1,4 @@
-// IMPORTANT NOTE: This file is shared with NetCode source generators
+// IMPORTANT NOTE: This file is shared with Netcode source generators
 // NO UnityEngine, UnityEditore or other packages dll references are allowed here.
 using System.Collections.Generic;
 using UnityEngine.Scripting.APIUpdating;

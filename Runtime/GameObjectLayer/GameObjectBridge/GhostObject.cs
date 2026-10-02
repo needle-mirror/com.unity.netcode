@@ -28,9 +28,9 @@ namespace Unity.Netcode
     [AddComponentMenu("Multiplayer/Ghost Object", 50)]
     public // TODO-release should this actually be public to users? Couldn't it just be a hidden authoring repository of settings and that's it? It could also probably merged with GhostAuthoringComponent, just like Rigidbody can be used for baking
 #else
-        [AddComponentMenu("", 50)] // To prevent users from adding this themselves while not in experimental mode
+    [AddComponentMenu("", 50)] // To prevent users from adding this themselves while not in experimental mode
 #endif
-        sealed class GhostObject : BaseGhostSettings
+    sealed class GhostObject : BaseGhostSettings
     {
         internal const int ExecutionOrder = -Int32.MaxValue;
 
@@ -38,6 +38,7 @@ namespace Unity.Netcode
         [HideInInspector][SerializeField] internal GhostPrefabReference prefabReference;
         internal Entity m_CachedEntity;
         internal NetcodeWorld m_CachedWorld; // We don't want to keep a WorldUnmanaged here, since they can become invalid even if their IsCreated is true (as they are value types). Managed Worlds are easier to manipulate
+        // TODO-MTT-15901: This should no longer be needed once GhostBehaviours are no longer using the GhostObject for the Entity ref-counting
         internal bool WasInitialized = false;
 
         // Internal note: Use case: I have a spawner that itself decides whether the GO is predicted at spawn or not --> the prefab is already created on disk.
@@ -67,9 +68,14 @@ namespace Unity.Netcode
             get
             {
 #if UNITY_ASSERTIONS
-                if (!WasInitialized && prefabReference == null) Debug.LogError("Prefab reference is null, make sure your GameObject is spawned from a prefab.", this.gameObject);
+                if (!WasInitialized && prefabReference == null) Debug.LogError("Prefab reference is null, make sure your GameObject is spawned from a prefab.", this);
+
+                // When we're not DelaySpawning, we need to be able to access Ghost.World and Ghost.Entity from a child OnDestroy
+                if (DelaySpawning)
+                {
+                    CheckHasEntityLink();
+                }
 #endif
-                TryInitializeCachedLink();
                 return m_CachedEntity;
             }
         }
@@ -81,7 +87,11 @@ namespace Unity.Netcode
         {
             get
             {
-                TryInitializeCachedLink(); // can't just use EntityLink, as we need a managed world, not the unmanaged world to avoid false IsCreated issues on unmanaged WorldUnmanaged
+                // When we're not DelaySpawning, we need to be able to access Ghost.World and Ghost.Entity from a child OnDestroy
+                if (DelaySpawning)
+                {
+                    CheckHasEntityLink();
+                }
                 return m_CachedWorld;
             }
         }
@@ -102,6 +112,7 @@ namespace Unity.Netcode
         /// <summary>
         /// Non-authoritative initialization
         /// Put any client specific logic needed for initialization here.
+        /// This is for GhostObjects that are created over the network and need to be created locally to match the authoritative state.
         /// </summary>
         internal void ClientRuntimeInitialize(GhostEntityMapping.EntityLink link)
         {
@@ -110,6 +121,12 @@ namespace Unity.Netcode
 
             // withInitialValue=false since this is a spawn from the network, we already have values in ECS components.
             InitializeRuntimeGhostBehaviours(link, withInitialValue: false);
+
+            // Once the child behaviors are initialized, spawn all child behaviors
+            foreach (var ghostBehaviour in m_AllBehaviours)
+            {
+                ghostBehaviour.InternalSpawn();
+            }
         }
 
         private void RuntimeInitializeCommon()
@@ -119,19 +136,109 @@ namespace Unity.Netcode
             ghostInfo.GhostObjectId = GetEntityId();
             manager.SetComponentData(Entity, ghostInfo);
         }
+
+        /// <summary>
+        /// Throws an exception if called when this GhostObject doesn't have a valid Entity or World.
+        /// </summary>
+        /// <remarks>Follows the pattern used by <see cref="NetworkTick.IsValid"/></remarks>
+        [Conditional("DEBUG")]
+        private void CheckHasEntityLink()
+        {
+            if (!m_EntitiesLinkInitialized)
+                throw new InvalidOperationException("Cannot perform this operation on a ghost object that is not spawned.");
+        }
         #endregion
 
-        #region entity mapping
+        #region Spawning
+        public bool IsSpawned { get; private set; }
         /// <summary>
-        /// Lazy initialization of the mapped entity. We don't want to acquire a reference here and bump the ref count. We want to keep a single ref count bump for the whole GhostObject class
+        /// By default, instantiating an object will immediately spawn that object to all clients.
+        /// Set this field to true to delay spawning the object. Once this object is Instantiated, you will need to manually call <see cref="Spawn"/> to spawn this object.
         /// </summary>
-        void TryInitializeCachedLink()
+        [field: Tooltip("Separate the actions of instantiating this GameObject and spawning the GameObject over the network. After instantiation you will need to manually call the Spawn function to spawn this object.")]
+        [field: SerializeField]
+        public bool DelaySpawning { get; internal set; }
+
+        /// <summary>
+        /// Spawns this <see cref="GhostObject"/> across the network.
+        /// </summary>
+        /// <remarks>
+        /// This function is only valid to be used if <see cref="DelaySpawning"/> is set to true.
+        /// Otherwise, this object will be automatically spawned over the network when the object is instantiated.
+        /// </remarks>
+        public void Spawn()
         {
-            if (!WasInitialized)
+            if (!DelaySpawning)
             {
-                InternalAcquireEntityReference();
+                Debug.LogError($"Manual spawning is only valid when {nameof(DelaySpawning)} is set.", this);
+                return;
+            }
+            if (IsSpawned)
+            {
+                Debug.LogError($"Failed to spawn {nameof(GhostObject)}. Ghost was already spawned!", this);
+                return;
+            }
+
+            SpawnInternal();
+        }
+
+        private void SpawnInternal()
+        {
+            Assert.IsFalse(IsSpawned, "Sanity check failed! SpawnInternal should never be called on an already spawned object!");
+
+            // Do our CanWriteState spawn
+            InternalAcquireEntityReference();
+
+            // Once the ghostObject is spawned and child behaviors are initialized, spawn all child behaviors
+            foreach (var ghostBehaviour in m_AllBehaviours)
+            {
+                ghostBehaviour.InternalSpawn();
             }
         }
+
+        /// <summary>
+        /// Despawns this <see cref="GhostObject"/> and destroys the associated <see cref="GameObject"/> it on all connected clients.
+        /// </summary>
+        /// <remarks>
+        /// This function is only valid to be used if <see cref="DelaySpawning"/> is set to true.
+        /// Otherwise, this object can only be despawned from the network by destroying this <see cref="GhostObject"/>.
+        /// </remarks>
+        public void Despawn()
+        {
+            if (!DelaySpawning)
+            {
+                Debug.LogError($"Despawning is only valid when {nameof(DelaySpawning)} is set.", this);
+                return;
+            }
+
+            if (!IsSpawned)
+            {
+                Debug.LogError("Cannot despawn an object that is not spawned.", this);
+                return;
+            }
+
+            DespawnInternal();
+            ReleaseOwnEntityReference();
+        }
+
+        internal void DespawnInternal()
+        {
+            Assert.IsTrue(IsSpawned, "Sanity check failed! DespawnInternal should never be called on an already despawned object!");
+
+            foreach (var ghostBehaviour in m_AllBehaviours)
+            {
+                if (ghostBehaviour != null)
+                {
+                    ghostBehaviour.InternalDespawn();
+                }
+            }
+            IsSpawned = false;
+        }
+        #endregion
+
+
+        #region entity mapping
+        private bool m_EntitiesLinkInitialized;
 
         /// <summary>
         /// Should be called by anything that needs to "checkout" the entity and make sure it stays alive to access its state. Don't forget to call <see cref="InternalReleaseEntityReference"/> if you acquire. Every acquire should be matched by a release.
@@ -198,6 +305,8 @@ namespace Unity.Netcode
             m_CachedWorld = (NetcodeWorld)link.World.EntityManager.World;
             m_CachedEntity = link.Entity;
             WasInitialized = true;
+            m_EntitiesLinkInitialized = true;
+            IsSpawned = true;
         }
 
         /// <summary>
@@ -205,10 +314,23 @@ namespace Unity.Netcode
         /// </summary>
         internal void InternalReleaseEntityReference()
         {
+            // TODO-MTT-15901: This check should no longer be needed once GhostBehaviours are no longer using the GhostObject for the Entity ref-counting
             if (!WasInitialized)
                 throw new InvalidOperationException("Sanity check failed, releasing a ghost which wasn't initialized, shouldn't be here.");
 
-            GhostEntityMapping.ReleaseGameObjectEntityReference(this.gameObject, World != null && World.IsCreated);
+            GhostEntityMapping.ReleaseGameObjectEntityReference(this.gameObject, m_CachedWorld != null && m_CachedWorld.IsCreated);
+        }
+
+        /// <summary>
+        /// <see cref="InternalReleaseEntityReference"/> is called by GhostBehaviours to release their own link.
+        /// This is called by the GhostObject to release its own link and reset the GhostObject understanding of its own link.
+        /// </summary>
+        // TODO-MTT-15901: This should no longer be needed once GhostBehaviours are no longer using the GhostObject for the Entity ref-counting
+        private void ReleaseOwnEntityReference()
+        {
+            Assert.IsTrue(m_EntitiesLinkInitialized, "Sanity check failed, releasing an entity reference when no valid reference exists!");
+            InternalReleaseEntityReference();
+            m_EntitiesLinkInitialized = false;
         }
         #endregion
 
@@ -268,6 +390,39 @@ namespace Unity.Netcode
         }
 
         /// <summary>
+        /// Takes the <see cref="GameObject.transform"/> and applies it to the tick-accurate transform.
+        /// </summary>
+        /// <remarks>
+        /// The inverse of <see cref="PublishTransform"/>. Needed whenever an authority changes its GameObject
+        /// transform outside the normal GameObject->entity sync point: on a host with
+        /// <see cref="SingleWorldHostInterpolationMode.Interpolate"/>, GhostObjectEntityToGameObjectTransformSystem
+        /// restores the entity's transform onto the GameObject earlier in the frame, which would otherwise discard
+        /// the change before GhostObjectGameObjectToEntityTransformSystem can capture it.
+        /// </remarks>
+        internal void SyncTransformToEntity()
+        {
+            var t = gameObject.transform;
+            var entityManager = World.EntityManager;
+            // See UseUniformScale for how a 3D scale is split between LocalTransform.Scale and the PostTransformMatrix.
+            // UseUniformScale short-circuits the chunk lookup. The lookup is still needed when it is false, because a
+            // PrefabType component override can strip the matrix off a prefab that never opted out of 3D scale.
+            var hasPostTransformMatrix = !UseUniformScale && entityManager.HasComponent<PostTransformMatrix>(Entity);
+            if (hasPostTransformMatrix)
+            {
+                entityManager.SetComponentData(Entity, new PostTransformMatrix
+                {
+                    Value = Mathematics.float4x4.Scale(t.localScale)
+                });
+            }
+            entityManager.SetComponentData(Entity, new LocalTransform
+            {
+                Position = t.localPosition,
+                Rotation = t.localRotation,
+                Scale = hasPostTransformMatrix ? 1f : t.localScale.x
+            });
+        }
+
+        /// <summary>
         /// The <see cref="NetworkId"/> of the owner of this ghost. Only valid if <see cref="BaseGhostSettings.HasOwner"/> is true.
         /// </summary>
         // TODO-release@potentialUX this flow can be improved.
@@ -277,9 +432,20 @@ namespace Unity.Netcode
         {
             get
             {
+                if (DelaySpawning && !IsSpawned)
+                {
+                    Debug.LogWarning($"Trying to get the owner of a ghost that hasn't been spawned yet. This isn't supported.");
+                    return NetworkId.Invalid;
+                }
                 if (!HasOwner)
                 {
-                    Debug.LogError($"Trying to get the owner of a ghost that wasn't setup with ownership. Please update your {nameof(GhostObject)} component to reflect this.");
+                    Debug.LogError($"Trying to get the owner of a ghost that wasn't setup with ownership. Please update your {nameof(GhostObject)} component to reflect this.", this);
+                    return NetworkId.Invalid;
+                }
+
+                if (!m_EntitiesLinkInitialized)
+                {
+                    Debug.LogError($"Failed to get the owner of a ghost that wasn't initialized. This shouldn't happen.");
                     return NetworkId.Invalid;
                 }
 
@@ -288,9 +454,21 @@ namespace Unity.Netcode
             }
             set
             {
+                if (DelaySpawning && !IsSpawned)
+                {
+                    Debug.LogWarning("Trying to set the owner of a ghost that hasn't been spawned yet. This isn't supported.");
+                    return;
+                }
+
                 if (!HasOwner)
                 {
-                    Debug.LogError($"Trying to set the owner of a ghost that wasn't setup with ownership. Please update your {nameof(GhostObject)} component to reflect this.");
+                    Debug.LogError($"Trying to set the owner of a ghost that wasn't setup with ownership. Please update your {nameof(GhostObject)} component to reflect this.", this);
+                    return;
+                }
+
+                if (!m_EntitiesLinkInitialized)
+                {
+                    Debug.LogError("Failed to set the owner of a ghost that wasn't initialized. This shouldn't happen.");
                     return;
                 }
 
@@ -305,6 +483,8 @@ namespace Unity.Netcode
         {
             get
             {
+                CheckHasEntityLink();
+
                 BurstedComponentAccess.StaticGetGhostInstanceBursted(World.EntityManager, Entity, out var ghost);
                 return ghost;
             }
@@ -329,25 +509,36 @@ namespace Unity.Netcode
         /// <summary>
         /// Whether this ghost is being predicted. See <see cref="PredictedGhost"/>.
         /// </summary>
-        public bool IsPredictedGhost => World.EntityManager.HasComponent<PredictedGhost>(Entity);
+        public bool CanWriteState => World.EntityManager.HasComponent<PredictedGhost>(Entity);
 
         internal NetworkTime NetworkTime => this.World.NetworkTime;
 
-        public bool IsServer => World.IsServer();
+        public bool IsServer => m_EntitiesLinkInitialized && World.IsServer();
 
-        public bool IsClient => World.IsClient();
+        public bool IsClient => m_EntitiesLinkInitialized && World.IsClient();
 
         private bool m_IsPrefab;
         void Awake()
         {
             m_IsPrefab = IsPrefab();
-            if (!m_IsPrefab)
+            if (m_IsPrefab)
             {
-                TryInitializeCachedLink(); // Do this at least once here, in case it hasn't been done before by other Awake from other monobehaviours
+                if (prefabReference == null && gameObject.scene.IsValid())
+                    Debug.LogError(UnsupportedSceneAuthoredGhostMessage(), this);
+                return;
+            }
+
+            if (DelaySpawning)
+                return;
+
+            // Do this at least once here, in case it hasn't been done before by other Awake from other monobehaviours
+            if (!WasInitialized)
+            {
+                SpawnInternal();
             }
         }
 
-        void Start()
+        private void Start()
         {
             // Empty Start so that didStart gets set, useful for order of operations
         }
@@ -359,16 +550,30 @@ namespace Unity.Netcode
 
         void OnDestroy()
         {
-            if (!m_IsPrefab)
+            if (m_IsPrefab)
             {
-                InternalReleaseEntityReference();
+                return;
             }
+
+            if (IsSpawned)
+            {
+                DespawnInternal();
+            }
+            if (m_EntitiesLinkInitialized)
+            {
+                ReleaseOwnEntityReference();
+            }
+
             IsDestroying = true;
 
             // TODO-release have some warning if trying to destroy a client side GO
         }
 
         #region prefab
+        /// <summary>
+        /// Whether this ghost has no link to a source prefab.
+        /// </summary>
+        /// <returns>True for a prefab asset, and also (wrongly) for a ghost authored straight into a scene, which has no <see cref="prefabReference"/> either.</returns>
         internal bool IsPrefab()
         {
             // So far didn't find another way to know if a GameObject is a prefab or not. checking for scene.IsValid doesn't work, since IsValid could be true for the little
@@ -387,6 +592,47 @@ namespace Unity.Netcode
         {
             GhostPrefabReference.CreateForPrefab(this);
         }
+        #endregion
+
+        #region scene authoring validation
+
+        internal string UnsupportedSceneAuthoredGhostMessage()
+            => $"'{gameObject.name}' has a {nameof(GhostObject)} but was authored directly into a scene. Ghosts must be prefabs. Create a prefab from '{gameObject.name}'.";
+
+#if UNITY_EDITOR
+        /// <summary>
+        /// Whether this ghost was authored straight into a scene with no source prefab.
+        /// </summary>
+        /// <param name="gameObject">The GameObject to check.</param>
+        /// <param name="ghost">The ghost on <paramref name="gameObject"/>, or null when it has none.</param>
+        /// <returns>True when the ghost is unsupported scene-authored content.</returns>
+        internal static bool IsUnsupportedSceneAuthoredGhost(GameObject gameObject, GhostObject ghost)
+        {
+            if (UnityEditor.EditorUtility.IsPersistent(gameObject))
+                return false;
+            if (UnityEditor.PrefabUtility.IsPartOfPrefabInstance(gameObject))
+                return false;
+            if (UnityEditor.SceneManagement.PrefabStageUtility.GetPrefabStage(gameObject) != null)
+                return false;
+
+            var scene = gameObject.scene;
+            var isATestAsset = !scene.IsValid() || string.IsNullOrEmpty(scene.path);
+            if (isATestAsset)
+                return false;
+
+            return ghost == null || ghost.prefabReference?.Prefab == null;
+        }
+
+        /// <inheritdoc/>
+        private protected override void OnValidateGhostSettings()
+        {
+            if (Application.isPlaying)
+                return;
+
+            if (IsUnsupportedSceneAuthoredGhost(gameObject, this))
+                Debug.LogError(UnsupportedSceneAuthoredGhostMessage(), this);
+        }
+#endif
         #endregion
 
         [SerializeField][HideInInspector] internal GhostBehaviour[] m_AllBehaviours;
@@ -408,7 +654,7 @@ namespace Unity.Netcode
                 }
                 else
                 {
-                    Debug.LogError($"[{nameof(GhostObject)}][{nameof(InitializePrefabGhostBehaviours)}] {m_AllBehaviours[i].name} of type {m_AllBehaviours[i].GetType()} was not found in GhostBehaviourTypeManager.GhostBehaviourInfos! Skipping entry...");
+                    Debug.LogError($"[{nameof(GhostObject)}][{nameof(InitializePrefabGhostBehaviours)}] {m_AllBehaviours[i].name} of type {m_AllBehaviours[i].GetType()} was not found in GhostBehaviourTypeManager.GhostBehaviourInfos! Skipping entry...", m_AllBehaviours[i]);
                 }
             }
             link.World.EntityManager.AddComponentData(link.Entity, tracker);
@@ -449,7 +695,7 @@ namespace Unity.Netcode
         internal void InitializeRuntimeGhostBehaviours(GhostEntityMapping.EntityLink link, bool withInitialValue)
         {
             // initializing the ghost link here so that we don't recursively do initialization if the below calls needs that link
-            Assert.IsTrue(WasInitialized, $"Sanity check failed. {nameof(InitializeRuntimeGhostBehaviours)} should not be used before the link has been initialized!");
+            Assert.IsTrue(m_EntitiesLinkInitialized, $"Sanity check failed. {nameof(InitializeRuntimeGhostBehaviours)} should not be used before the link has been initialized!");
 
             var entity = link.Entity;
             GhostTransform.Initialize(this.World, entity, withInitialValue: false); // LocalTransform is initialized elsewhere
@@ -497,9 +743,205 @@ namespace Unity.Netcode
 
         public static string GetDebugName(GhostObject self)
         {
-            if (self.WasInitialized)
+            if (self.m_EntitiesLinkInitialized)
                 return $"Ghost {self.Entity} world {self.World}";
             return "not initialized";
         }
+
+        #region GhostObject parenting methods, properties, and fields.
+        /// <summary>
+        /// When true, the parent of this <see cref="GhostObject"/> will be replicated to clients.<br />
+        /// When false (the default), the parent will not be replicated and the <see cref="OnParentChanged"/> event will not be invoked.
+        /// Ghost parenting is prediction compatible: a client can parent a ghost that is predicting, and the authority overrides it.
+        /// A client cannot parent a ghost that is interpolating.
+        /// </summary>
+        [field: Tooltip("When true, the parent of this GhostObject will be replicated to clients. When false (the default), the parent will not be replicated and the " +
+            "OnParentChanged event will not be invoked.")]
+        [field: SerializeField]
+        public bool ParentReplication { get; internal set; }
+
+        /// <summary>
+        /// Event that is invoked when a valid parent of this <see cref="GhostObject"/> changes.
+        /// Only triggers when <see cref="ParentReplication"/> is enabled.
+        /// </summary>
+        /// <remarks>
+        /// When this event is triggered it will provide the previous parent and the new parent <see cref="Transform"/> as parameters.<br />
+        /// Parenting can be cancelled by Netcode when invalid, which means MonoBehaviour parenting changed events can be later reverted.
+        /// Use this callback for when you want to make sure a parenting change actually happened.
+        /// </remarks>
+        public event Action<Transform, Transform> OnParentChanged;
+
+        private Transform m_ParentBeforeChange;
+        private Vector3 m_PreParentedLocalPosition;
+        private Quaternion m_PreParentedLocalRotation;
+        private Vector3 m_PreParentedLocalScale;
+
+        // 10x below the 1/1000 quantization TransformDefaultVariant replicates at, and well above the round-trip
+        // error SetParent leaves behind. The angle form is the rotation equivalent: 0.01 degrees is a ~1e-4 delta
+        // per quaternion component.
+        private const float k_LocalSpaceEpsilon = 1e-4f;
+        private const float k_LocalSpaceAngleEpsilon = 0.01f;
+
+        private void OnBeforeTransformParentChanged()
+        {
+            // See below RevertParent method
+            if (m_RevertingParent)
+            {
+                return;
+            }
+
+            // Keeps track of the parent and the current transform values prior to the parent change occurs.
+            // Use localspace and not world space values to determine whether worldPositionStays was used or not.
+            var currentTransform = transform;
+            m_ParentBeforeChange = currentTransform.parent;
+            m_PreParentedLocalPosition = currentTransform.localPosition;
+            m_PreParentedLocalRotation = currentTransform.localRotation;
+            m_PreParentedLocalScale = currentTransform.localScale;
+        }
+
+        private bool m_RevertingParent;
+
+        /// <summary>
+        /// Restores the parent that was applied before a rejected change.
+        /// </summary>
+        /// <remarks>
+        /// Since a reverted parenting event is nested within a parenting event's call-stack and any form of
+        /// parenting will invoke both OnBeforeTransformParentChanged and OnTransformParentChanged, we
+        /// use the m_RevertingParent flag to distinguish between a reverted parenting event and a "normal" one.
+        /// </remarks>
+        private void RevertParent()
+        {
+            m_RevertingParent = true;
+            try
+            {
+                transform.parent = m_ParentBeforeChange;
+            }
+            finally
+            {
+                m_RevertingParent = false;
+            }
+        }
+
+        private void OnTransformParentChanged()
+        {
+            // Exit early checks:
+            if (m_RevertingParent || !ParentReplication || m_ParentBeforeChange == transform.parent)
+            {
+                return;
+            }
+
+            // If the world is in the middle of being destroyed during shutdown and a parenting event occurs,
+            // then exit early as it does not merit any form of user warning.
+            if (m_CachedWorld != null && !m_CachedWorld.IsCreated)
+            {
+                return;
+            }
+
+            var parentTransform = transform.parent;
+            var parentGhostObject = parentTransform != null ? parentTransform.GetComponent<GhostObject>() : null;
+
+            // GhostObjects can only be parented under other GhostObjects
+            if (parentTransform != null && parentGhostObject == null)
+            {
+                Debug.LogError($"Invalid parent change detected! Attempting to parent {gameObject.name} under {parentTransform.name} which has no {nameof(GhostObject)} component!", this);
+
+                // Revert the parent back. Leaving it applied desynchronizes the GameObject from the unchanged ParentingData.
+                RevertParent();
+                return;
+            }
+
+            // Parenting requires both ghosts (parent and child) to be spawned.
+            if (!IsSpawned || (parentGhostObject != null && !parentGhostObject.IsSpawned))
+            {
+                var unspawned = !IsSpawned ? gameObject.name : parentGhostObject.name;
+                Debug.LogWarning($"Parent change ignored! {unspawned} must be spawned before parenting. Call {nameof(Spawn)} on it first.", this);
+                RevertParent();
+                return;
+            }
+
+            var parentEntity = parentGhostObject == null ? Entity.Null : parentGhostObject.m_CachedEntity;
+            var entityManager = m_CachedWorld.EntityManager;
+
+            if (!entityManager.HasComponent<ParentingData>(m_CachedEntity))
+            {
+                Debug.LogError($"Parent change ignored! {gameObject.name} has {nameof(ParentReplication)} enabled but its ghost has no {nameof(ParentingData)}, " +
+                    $"which means {nameof(ParentReplication)} was changed after the prefab was registered.", this);
+                RevertParent();
+                return;
+            }
+
+            // A RefRW writes straight into the chunk, so the flag clear below and the parent update further down both land
+            // without a SetComponentData. Nothing between here and the last write makes a structural change, and the nested
+            // OnTransformParentChanged that RevertParent triggers exits on m_RevertingParent before taking a second reference.
+            var parentData = entityManager.GetComponentDataRW<ParentingData>(m_CachedEntity);
+            var isAuthority = m_CachedWorld.IsServer();
+            var isPredicted = entityManager.HasComponent<PredictedGhost>(m_CachedEntity);
+
+            // When true, an authoritative parent change was made.
+            // When false, a local parent change was made.
+            if (parentData.ValueRO.ApplyingReplicatedParent)
+            {
+                // If we are applying an authoritative parent change, then reset it at this point to properly handle
+                // nested parenting changes within the current call-stack. Nested parenting changes can only occur
+                // through user script via OnParentChanged invoked below.
+                parentData.ValueRW.ApplyingReplicatedParent = false;
+            }
+            else
+            {
+                // Only allow clients to parent if the ghost is predicting
+                if (!isAuthority && !isPredicted)
+                {
+                    var attemptedParent = parentEntity == Entity.Null ? "Root" : parentGhostObject.name;
+                    var revertingTo = m_ParentBeforeChange == null ? "Root" : m_ParentBeforeChange.name;
+                    Debug.LogError($"Invalid parent change detected! Client attempting to parent {gameObject.name} under {attemptedParent}, " +
+                        $"but only the server can parent an interpolated ghost. Reverting back to {revertingTo}.", this);
+                    RevertParent();
+                    return;
+                }
+
+                parentData.ValueRW.Parent = parentEntity;
+
+                // A client resolves its Parent through its spawned ghost map, and if the parent ghost has not spawned yet
+                // then it will be an Entity.Null. This flag is used by the ClientApplyParentingToGameObjectSystem to know that a null parent is
+                // still a valid parent.
+                parentData.ValueRW.SetHasParent(parentEntity != Entity.Null);
+
+                // Auto-detecting WorldPositionStays:
+                // If the local space values of the transform changed, then world position stays was true.
+                // If the local space values did not change, then world position stays was false.
+                // Compared against the replicated precision floor rather than exactly. SetParent recomputes the local
+                // values through the parent's matrix, and that round trip is not bit-stable across platforms: on ARMv7
+                // it came back a few ULP off under an identity parent and inferred worldPositionStays as true.
+                // TransformDefaultVariant quantizes position, rotation and scale at 1000, so a delta below k_LocalSpaceEpsilon
+                // never reaches a client on the default variant, and one that small cannot produce a visible pop on any variant.
+                var currentTransform = transform;
+                var localSpaceChanged = Vector3.Distance(currentTransform.localPosition, m_PreParentedLocalPosition) > k_LocalSpaceEpsilon
+                    || Quaternion.Angle(currentTransform.localRotation, m_PreParentedLocalRotation) > k_LocalSpaceAngleEpsilon
+                    || Vector3.Distance(currentTransform.localScale, m_PreParentedLocalScale) > k_LocalSpaceEpsilon;
+
+                parentData.ValueRW.SetWorldPositionStays(localSpaceChanged);
+
+                if (isAuthority)
+                {
+                    // If SingleWorldHostInterpolationSmoothing is enabled, it will overwrite the parented GameObject transform changes
+                    // which can create parenting visual artifacts. We avoid the visual artifacts by applying the now parented transform
+                    // values to the ECS side PostTransformMatrix and LocalTransform component data.
+                    if (entityManager.HasComponent<SmoothingEnabled>(m_CachedEntity))
+                    {
+                        SyncTransformToEntity();
+                    }
+
+                    // A reparent changes local transform space relative values. The HostTransformInterpolationSystem caches the pre-reparent
+                    // transform values and smooths between previous and current transform values. Clearing the cached ECS component data
+                    // values used assures the reparented transform space relative values will be used/preserved.
+                    if (entityManager.HasComponent<NetcodeSmoothHostLocalToWorld>(m_CachedEntity))
+                    {
+                        entityManager.SetComponentData(m_CachedEntity, default(NetcodeSmoothHostLocalToWorld));
+                    }
+                }
+            }
+            OnParentChanged?.Invoke(m_ParentBeforeChange, transform.parent);
+        }
+        #endregion
     }
 }

@@ -14,7 +14,7 @@ namespace Unity.Netcode
     public struct SubSceneGhostComponentHash : ISharedComponentData
     {
         /// <summary>
-        /// The value of the unique hash computed by the <see cref="Unity.NetCode.PreSpawnedGhostsConversion"/> system.
+        /// The value of the unique hash computed by the <see cref="Unity.Netcode.PreSpawnedGhostsConversion"/> system.
         /// </summary>
         public ulong Value;
     }

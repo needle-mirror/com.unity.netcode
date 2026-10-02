@@ -18,7 +18,6 @@ namespace Unity.Netcode.Editor
     [CanEditMultipleObjects]
     internal class GhostObjectEditor : BaseGhostAuthoringComponentEditor<GhostObjectEditor, GhostObject>
     {
-
         [InitializeOnLoadMethod]
         private static void Init()
         {
@@ -39,13 +38,13 @@ namespace Unity.Netcode.Editor
         /// </remarks>
         internal static OnGhostObjectPreRemovalDelegateHandler OnGhostObjectPreRemoval;
 
-        internal static bool TryAddRemoveTargetMonoBehaviour<T>(bool shouldHave, GameObject go, int targetIndex, out T created) where T : MonoBehaviour
+        internal static void TryAddRemoveTargetMonoBehaviour<T>(bool shouldHave, GameObject go, int targetIndex) where T : MonoBehaviour
         {
             var existingMonoBehaviour = go.GetComponent<T>();
             bool alreadyThere = existingMonoBehaviour != null;
             if (shouldHave && !alreadyThere)
             {
-                var newComp = go.AddComponent<T>();
+                var newComp = Undo.AddComponent<T>(go);
                 var currentIndex = newComp.GetComponentIndex(); // creates the component always under the target index. This way if the user prefab already has a bajillion existing monobehaviours, the ghost and inspection components are not too far away from each other.
                 int moveCount = currentIndex - targetIndex - 1;
                 Assert.IsTrue(currentIndex > targetIndex);
@@ -53,21 +52,13 @@ namespace Unity.Netcode.Editor
                 {
                     UnityEditorInternal.ComponentUtility.MoveComponentUp(newComp);
                 }
-
-                created = newComp;
-                return true;
             }
             else if (!shouldHave && alreadyThere)
             {
                 OnGhostObjectPreRemoval?.Invoke(existingMonoBehaviour.gameObject);
 
-                DestroyImmediate(existingMonoBehaviour, allowDestroyingAssets: true);
-                created = null;
-                return false;
+                Undo.DestroyObjectImmediate(existingMonoBehaviour);
             }
-
-            created = null;
-            return false;
         }
 
         // With UseUniformScale there is no PostTransformMatrix on the entity anymore, so a saved override targeting it
@@ -113,7 +104,7 @@ namespace Unity.Netcode.Editor
             isNetworked = GUILayout.Toggle(isNetworked, "Network");
             GUILayout.EndHorizontal();
 
-            TryAddRemoveTargetMonoBehaviour<GhostObject>(isNetworked, target, 0, out _);
+            TryAddRemoveTargetMonoBehaviour<GhostObject>(isNetworked, target, 0);
 
             if (isNetworked)
             {
@@ -135,6 +126,9 @@ namespace Unity.Netcode.Editor
 
             var baseInspector = new VisualElement();
             baseInspector.Add(oldContainer);
+
+            // Whether the fields in the oldContainer are enabled.
+            var isEditable = IsPrefabEditable(go) && !GhostObject.IsUnsupportedSceneAuthoredGhost(go, ghost);
 
             // GhostObject-specific settings: the base editor only draws the shared BaseGhostSettings fields.
             // The returned root is auto-bound to serializedObject, so the PropertyField handles apply/undo/multi-edit.
@@ -158,18 +152,71 @@ namespace Unity.Netcode.Editor
                         RemovePostTransformMatrixOverrides(ghostObject.gameObject);
                 }
             });
+            useUniformScale.SetEnabled(isEditable);
             baseInspector.Add(useUniformScale);
+
+            var delaySpawningField = new PropertyField(serializedObject.FindProperty($"<{nameof(GhostObject.DelaySpawning)}>k__BackingField"));
+            delaySpawningField.SetEnabled(isEditable);
+            baseInspector.Add(delaySpawningField);
+
+            var parentReplicationField = new PropertyField(serializedObject.FindProperty($"<{nameof(GhostObject.ParentReplication)}>k__BackingField"));
+            parentReplicationField.SetEnabled(isEditable);
+            baseInspector.Add(parentReplicationField);
 
             VisualElement addRemoveInspectionComponent = new VisualElement();
             Toggle checkbox = new Toggle();
             checkbox.label = "Customize Send/Serialization Rules";
+            checkbox.AddToClassList(Toggle.alignedFieldUssClassName);
             addRemoveInspectionComponent.Add(checkbox);
             checkbox.RegisterCallback<ChangeEvent<bool>>(evt =>
             {
-                TryAddRemoveTargetMonoBehaviour<GhostAuthoringInspectionComponent>(evt.newValue, go, ghost.GetComponentIndex(), out _);
+                TryAddRemoveTargetMonoBehaviour<GhostAuthoringInspectionComponent>(evt.newValue, go, ghost.GetComponentIndex());
             });
-            checkbox.value = go.GetComponent<GhostAuthoringInspectionComponent>() != null;
+            bool firstValue = ((GhostObject)target).GetComponent<GhostAuthoringInspectionComponent>() != null;
+            bool mixedValues = false;
+            foreach (var t in targets)
+            {
+                var targetGo = ((GhostObject)t).gameObject;
+                if (targetGo.GetComponent<GhostAuthoringInspectionComponent>() != firstValue)
+                {
+                    mixedValues = true;
+                    break;
+                }
+            }
+            checkbox.value = firstValue;
+            checkbox.showMixedValue = mixedValues;
+            addRemoveInspectionComponent.SetEnabled(isEditable);
             baseInspector.Add(addRemoveInspectionComponent);
+
+            VisualElement skipAutoRegElement = new VisualElement();
+            Toggle skipAutoRegCheckbox = new Toggle();
+            skipAutoRegCheckbox.label = "Skip Automatic Prefab Registration";
+            skipAutoRegElement.Add(skipAutoRegCheckbox);
+            skipAutoRegCheckbox.RegisterCallback<ChangeEvent<bool>>(evt =>
+            {
+                foreach (var t in targets)
+                {
+                    var targetGhost = (GhostObject)t;
+                    targetGhost.SkipAutomaticPrefabRegistration = evt.newValue;
+                    EditorUtility.SetDirty(targetGhost);
+                }
+                skipAutoRegCheckbox.showMixedValue = false;
+            });
+            firstValue = ((GhostObject)target).SkipAutomaticPrefabRegistration;
+            mixedValues = false;
+            foreach (var t in targets)
+            {
+                var adapter = (GhostObject)t;
+                if (adapter.SkipAutomaticPrefabRegistration != firstValue)
+                {
+                    mixedValues = true;
+                    break;
+                }
+            }
+            skipAutoRegCheckbox.value = firstValue;
+            skipAutoRegCheckbox.showMixedValue = mixedValues;
+            skipAutoRegElement.SetEnabled(isEditable);
+            baseInspector.Add(skipAutoRegElement);
 
             return baseInspector;
         }

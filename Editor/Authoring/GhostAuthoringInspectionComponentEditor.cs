@@ -50,9 +50,9 @@ namespace Unity.Netcode.Editor
         static readonly CustomStyleProperty<Color> k_TooltipNegativeProperty = new CustomStyleProperty<Color>("--ghost-inspection-tooltip-negative");
 
         internal static EntityPrefabComponentsPreview prefabPreview { get; private set; }
-        internal static readonly Dictionary<GhostAuthoringInspectionComponent, BakedResult> cachedBakedResults = new (4);
+        internal static readonly BakeResultCache cachedBakedResults = new (4);
         internal static bool isPrefabEditable { get; private set; }
-        internal static bool hasCachedBakingResult => cachedBakedResults.ContainsKey(inspection);
+        private static bool hasCachedBakingResult => cachedBakedResults.HasBakedResult(inspection);
         internal static GhostAuthoringInspectionComponent inspection { get; private set; }
 
         VisualElement m_Root;
@@ -156,7 +156,7 @@ namespace Unity.Netcode.Editor
 
             try
             {
-                prefabPreview.BakeEntireNetcodePrefab(ghostAuthoring, inspection, cachedBakedResults);
+                prefabPreview.BakeEntireNetcodePrefab(ghostAuthoring, inspection);
             }
             catch (Exception e)
             {
@@ -932,7 +932,7 @@ Note that:
                         ? Colorize(element, k_TooltipPositiveProperty, "YES")
                         : Colorize(element, k_TooltipNegativeProperty, "NO");
 
-                    var tooltip = $"NetCode creates multiple versions of the '{bakedComponent.EntityParent.EntityName}' ghost prefab (one for each mode [Server, Interpolated Client, PredictedClient])." +
+                    var tooltip = $"Netcode creates multiple versions of the '{bakedComponent.EntityParent.EntityName}' ghost prefab (one for each mode [Server, Interpolated Client, PredictedClient])." +
                         $"\n\nThis toggle determines if the `{bakedComponent.fullname}` component should be added to the `{prefabType}` version of this ghost." +
                         $" Current value indicates {currentValue} and thus {Colorize(element, k_TooltipHighlightProperty, $"PrefabType is `{bakedComponent.PrefabType}`")}." +
                         $"\n\nDefault value is: {(defaultValue ? "YES" : "NO")}";
@@ -999,5 +999,57 @@ Note that:
                 rowHeader.Add(lengthLabel);
             }
         }
+    }
+
+    /// <summary>
+    /// Store to handle caching the bake results.
+    /// Ensures that cache retrieval only returns valid results.
+    /// </summary>
+    /// <remarks>
+    /// The <see cref="BakedResult.GhostAuthoring"/> component can be destroyed at any time.
+    /// By using a store around the underlying dictionary we can be sure that cache consumers only consume valid <see cref="BakedResult"/>.
+    /// </remarks>
+    internal class BakeResultCache
+    {
+        private readonly Dictionary<GhostAuthoringInspectionComponent, BakedResult> m_CachedBakedResults;
+
+        internal BakeResultCache(int capacity)
+        {
+            m_CachedBakedResults = new Dictionary<GhostAuthoringInspectionComponent, BakedResult>(capacity);
+        }
+
+        internal bool HasBakedResult(GhostAuthoringInspectionComponent component)
+        {
+            return TryGetValue(component, out _);
+        }
+
+        internal bool TryGetValue(GhostAuthoringInspectionComponent component, out BakedResult result)
+        {
+            if (!m_CachedBakedResults.TryGetValue(component, out result))
+            {
+                return false;
+            }
+
+            // The underlying GhostAuthoring component can be destroyed without re-creating the inspection component
+            // This happens if the inspection window is open on exit playmode.
+            if (result.GhostAuthoring != null)
+            {
+                return true;
+            }
+
+            m_CachedBakedResults.Remove(component);
+            GhostAuthoringInspectionComponent.forceBake = true;
+
+            result = default;
+            return false;
+        }
+
+        internal void Store(GhostAuthoringInspectionComponent component, BakedResult bakedResult)
+        {
+            m_CachedBakedResults[component] = bakedResult;
+        }
+
+        internal bool Remove(GhostAuthoringInspectionComponent component) =>  m_CachedBakedResults.Remove(component);
+        internal void Clear() => m_CachedBakedResults.Clear();
     }
 }

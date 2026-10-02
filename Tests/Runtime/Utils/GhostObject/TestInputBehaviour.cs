@@ -14,12 +14,12 @@ namespace Unity.Netcode.Tests
         {
             public int Value;
         }
-        public override void GatherInput(float tickedDeltaTime)
+        public override void PredictionGatherInput(PredictionGatherInputContext context)
         {
             InputData.Value = new TestInput { Value = InputData.Value.Value + 1 };
         }
 
-        public override void PredictionUpdate(float tickedDeltaTime)
+        public override void PredictionUpdate(PredictionUpdateContext context)
         {
             var data = InputData.Value;
             var currentTick = Ghost.NetworkTime.ServerTick;

@@ -41,18 +41,22 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
 
         public PlayButton()
         {
+            m_SelectedFrequency = TracingToolUserSettings.instance.ReplayFrequency;
+            m_ReplaySpeed = TracingToolUserSettings.instance.ReplaySpeed;
             RegisterCallback<AttachToPanelEvent>(OnAttachToPanel);
             RegisterCallback<DetachFromPanelEvent>(OnDetachFromPanel);
         }
 
+        static string GetFrequencyTooltip(ReplayRenderingFrequency frequency) => frequency switch
+        {
+            ReplayRenderingFrequency.OncePerSystem => k_TooltipTextOncePerSystem,
+            ReplayRenderingFrequency.OncePerTick => k_TooltipTextOncePerTick,
+            _ => k_TooltipTextOncePerFrame,
+        };
+
         void SetSelectedFrequency(ReplayRenderingFrequency frequency)
         {
-            m_PlayButton.tooltip = frequency switch
-            {
-                ReplayRenderingFrequency.OncePerSystem => k_TooltipTextOncePerSystem,
-                ReplayRenderingFrequency.OncePerTick => k_TooltipTextOncePerTick,
-                _ => k_TooltipTextOncePerFrame,
-            };
+            m_PlayButton.tooltip = GetFrequencyTooltip(frequency);
 
             m_SelectedFrequency = frequency;
             UpdatePlayButtonIcon();
@@ -164,7 +168,7 @@ namespace Unity.Netcode.Editor.Tracing.UI.TracingToolbar
             AddToClassList(TracingToolbarUssClasses.PlaybackControlsIconContainer);
             m_PlayButton = new Button() {name = k_PlayButton};
             m_PlayButton.AddToClassList(TracingToolbarUssClasses.Icon);
-            m_PlayButton.tooltip = k_TooltipTextOncePerFrame;
+            m_PlayButton.tooltip = GetFrequencyTooltip(m_SelectedFrequency);
             UpdatePlayButtonIcon();
             m_PlayButton.clicked += TogglePlayButton;
             Add(m_PlayButton);
