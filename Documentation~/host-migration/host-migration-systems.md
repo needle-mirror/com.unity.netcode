@@ -2,12 +2,12 @@
 
 Set up host migration systems in your project to enable host migration in a client hosted networking experience.
 
-Netcode for Entities contains [APIs](host-migration-api.md) for gathering host migration data into a buffer, which can then be used with the Multiplayer Services SDK to upload to the host migration service, and for deploying this data to a new server after a migration.
+Unity Netcode contains [APIs](host-migration-api.md) for gathering host migration data into a buffer, which can then be used with the Multiplayer Services SDK to upload to the host migration service, and for deploying this data to a new server after a migration.
 
 Use the information on this page in conjunction with [Lobby and Relay integrations](lobby-relay-integration.md) to set up host migration in your project.
 
 > [!NOTE]
-> The code on this page assumes that you disabled auto connect, which Netcode for Entities enables by default. Set `ClientServerBootstrap.AutoConnectPort` to `0` in a custom bootstrap before you create any worlds, otherwise auto connect competes with the explicit `Listen` and `Connect` calls shown here. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
+> The code on this page assumes that you disabled auto connect, which Unity Netcode enables by default. Set `ClientServerBootstrap.AutoConnectPort` to `0` in a custom bootstrap before you create any worlds, otherwise auto connect competes with the explicit `Listen` and `Connect` calls shown here. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
 
 ## Start the host migration systems
 

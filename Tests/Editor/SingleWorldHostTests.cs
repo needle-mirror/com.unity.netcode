@@ -9,6 +9,7 @@ using Unity.Networking.Transport;
 using Unity.Transforms;
 using UnityEngine;
 using UnityEngine.TestTools;
+using Unity.Netcode.NetcodeTime;
 
 // TODO most of these tests should be useless once we have a global flag for single world host testing
 namespace Unity.Netcode.Tests
@@ -232,14 +233,14 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "Single world host's need to interpolate LocalToWorld's when the SimulationTickRate doesn't match the render rate, so this test ensures it does so (by moving a ghost instance via the prediction group).")]
-        public unsafe void SingleWorldHost_Interpolation_Works([Values] SingleWorldHostInterpolationMode mode)
+        public async Task SingleWorldHost_Interpolation_Works([Values] FullTickSmoothingMode mode)
         {
             using var testWorld = new NetCodeTestWorld();
             testWorld.Bootstrap(includeNetCodeSystems: true, typeof(UpdateInPredictionSystem));
 
             var ghostGameObject = new GameObject("Ghost");
             var ghostAuthoringComponent = ghostGameObject.AddComponent<GhostAuthoringComponent>();
-            ghostAuthoringComponent.SingleWorldHostInterpolationSmoothing = mode;
+            ghostAuthoringComponent.FullTickSmoothing = mode;
             ghostAuthoringComponent.DefaultGhostMode = GhostMode.Predicted;
             ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new GhostValueSerializerConverter();
             Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
@@ -265,7 +266,7 @@ namespace Unity.Netcode.Tests
                 world.EntityManager.SetComponentData(serverEnt, localTransform);
             };
 
-            SingleWorldHostSharedTest.ValidateHostInterpolation(testWorld, mode, () =>
+            await SingleWorldHostSharedTest.ValidateHostInterpolation(testWorld, mode, () =>
                 {
                     return testWorld.ServerWorld.EntityManager.GetComponentData<LocalTransform>(serverEnt);
                 },
@@ -275,6 +276,333 @@ namespace Unity.Netcode.Tests
                     return new LocalTransform() { Position = l2w.Position, Rotation = l2w.Rotation };
                 }
             );
+        }
+
+        [Test(Description = "Frames longer than the host's tick budget leave unsimulated time behind, full tick smoothing must not extrapolate past the last simulated tick with it.")]
+        public void SingleWorldHost_FullTickSmoothing_NeverExtrapolatesPastTickBudget()
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(includeNetCodeSystems: true, typeof(UpdateInPredictionSystem));
+            testWorld.CreateWorlds(server: false, numClients: 0, numHostWorlds: 1);
+            var entityManager = testWorld.ServerWorld.EntityManager;
+            var entity = entityManager.CreateEntity(typeof(GhostInstance), typeof(LocalTransform), typeof(LocalToWorld), typeof(NetcodeFullTickSmoothLocalToWorld));
+            entityManager.SetComponentData(entity, LocalTransform.Identity);
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world =>
+            {
+                var localTransform = world.EntityManager.GetComponentData<LocalTransform>(entity);
+                localTransform.Position.x += world.Time.DeltaTime;
+                world.EntityManager.SetComponentData(entity, localTransform);
+            };
+
+            // no batching: one tick per frame, and frames three ticks long leave the host two ticks further behind every frame
+            var tickRateEntity = testWorld.TryGetSingletonEntity<ClientServerTickRate>(testWorld.ServerWorld);
+            var tickRate = entityManager.GetComponentData<ClientServerTickRate>(tickRateEntity);
+            tickRate.ResolveDefaults();
+            tickRate.MaxSimulationStepsPerFrame = 1;
+            tickRate.MaxSimulationStepBatchSize = 1;
+            entityManager.SetComponentData(tickRateEntity, tickRate);
+            var previousTick = testWorld.GetSingleton<NetworkTime>(testWorld.ServerWorld).ServerTick;
+            var previousSimulated = 0f;
+            for (int frame = 0; frame < 16; frame++)
+            {
+                testWorld.Tick(3 * tickRate.SimulationFixedTimeStep);
+                var networkTime = testWorld.GetSingleton<NetworkTime>(testWorld.ServerWorld);
+                var context = $"frame {frame}, {networkTime.ToFixedString()}";
+                Assert.AreEqual(1, networkTime.ServerTick.TicksSince(previousTick), $"test setup issue: every frame should simulate exactly one tick. {context}");
+                previousTick = networkTime.ServerTick;
+                var simulated = entityManager.GetComponentData<LocalTransform>(entity).Position.x;
+                var smoothed = entityManager.GetComponentData<LocalToWorld>(entity).Position.x;
+                if (frame > 0) // the first frame seeds the cache
+                    Assert.That(smoothed, Is.InRange(previousSimulated, simulated), $"the smoothed transform should sit between the last two simulated ticks, never past the newest. {context}");
+                previousSimulated = simulated;
+            }
+        }
+
+        [Test(Description = "The smoothed transform must sit one tick behind real time however many full ticks a frame completes (25 fps completes up to three, past the one tick distance limit).")]
+        public void FullTickSmoothing_DisplaysOneTickBehind([Values] bool isHost, [Values(25, 40, 60, 90)] int renderRate)
+        {
+            const float unitsPerTick = 2f;
+            using var testWorld = isHost ? CreateHostWorld() : CreateClientFullTickSmoothingTestWorld(FullTickSmoothingMode.Interpolate, GhostMode.Predicted, simulationTickRate: 60, out _);
+            var world = isHost ? testWorld.ServerWorld : testWorld.ClientWorlds[0];
+            void MoveOnFullTicks(World updatedWorld)
+            {
+                if (testWorld.GetSingleton<NetworkTime>(updatedWorld).IsPartialTick)
+                    return;
+                foreach (var ghost in updatedWorld.EntityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp))
+                {
+                    var localTransform = updatedWorld.EntityManager.GetComponentData<LocalTransform>(ghost);
+                    localTransform.Position.x += unitsPerTick * 60f * updatedWorld.Time.DeltaTime;
+                    updatedWorld.EntityManager.SetComponentData(ghost, localTransform);
+                }
+            }
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += MoveOnFullTicks;
+            if (isHost)
+                testWorld.ServerWorld.EntityManager.SetComponentData(testWorld.ServerWorld.EntityManager.CreateEntity(typeof(GhostInstance), typeof(LocalTransform), typeof(LocalToWorld), typeof(NetcodeFullTickSmoothLocalToWorld)), LocalTransform.Identity);
+            else
+            {
+                world.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += MoveOnFullTicks;
+                testWorld.SpawnOnServer(0);
+            }
+            var frameDt = 1f / renderRate;
+            testWorld.TickMultiple(32, frameDt); // spawn, seed the smoothing and let the client time sync settle
+
+            var entity = world.EntityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).GetSingletonEntity();
+            for (int frame = 0; frame < 24; frame++)
+            {
+                testWorld.Tick(frameDt);
+                var networkTime = testWorld.GetSingleton<NetworkTime>(world);
+                var fraction = isHost ? networkTime.InterpolationTickFraction : networkTime.IsPartialTick ? networkTime.ServerTickFraction : 0f;
+                var simulated = world.EntityManager.GetComponentData<LocalTransform>(entity).Position.x;
+                // within an ulp: clients come out one ulp off the analytic expectation, hosts exact
+                Assert.That(world.EntityManager.GetComponentData<LocalToWorld>(entity).Position.x, Is.EqualTo(simulated - unitsPerTick * (1f - fraction)).Within(1).Ulps,
+                    $"smoothed position should be one tick behind real time. frame {frame}, {networkTime.ToFixedString()}");
+            }
+
+            static NetCodeTestWorld CreateHostWorld()
+            {
+                var hostWorld = new NetCodeTestWorld();
+                hostWorld.Bootstrap(includeNetCodeSystems: true, typeof(UpdateInPredictionSystem));
+                hostWorld.CreateWorlds(server: false, numClients: 0, numHostWorlds: 1);
+                return hostWorld;
+            }
+        }
+
+        static NetCodeTestWorld CreateClientFullTickSmoothingTestWorld(FullTickSmoothingMode smoothingMode, GhostMode ghostMode, int simulationTickRate, out Entity prefab, NetcodeConfig.PartialTickMode partialTickMode = NetcodeConfig.PartialTickMode.FullTicksOnly)
+        {
+            var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(includeNetCodeSystems: true, typeof(UpdateInPredictionSystem));
+
+            var ghostGameObject = new GameObject("Ghost");
+            var ghostAuthoringComponent = ghostGameObject.AddComponent<GhostAuthoringComponent>();
+            ghostAuthoringComponent.FullTickSmoothing = smoothingMode;
+            ghostAuthoringComponent.DefaultGhostMode = ghostMode; // SupportedGhostModes stays All so instances can switch
+            ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new GhostValueSerializerConverter();
+            Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
+
+            testWorld.SetPartialTickMode(partialTickMode); // client smoothing only exists with FullTicksOnly
+            testWorld.CreateWorlds(server: true, numClients: 1);
+            var tickRateEntity = testWorld.TryGetSingletonEntity<ClientServerTickRate>(testWorld.ServerWorld);
+            var clientServerTickRate = testWorld.ServerWorld.EntityManager.GetComponentData<ClientServerTickRate>(tickRateEntity);
+            clientServerTickRate.ResolveDefaults();
+            clientServerTickRate.SimulationTickRate = simulationTickRate;
+            testWorld.ServerWorld.EntityManager.SetComponentData(tickRateEntity, clientServerTickRate);
+
+            var prefabCollection = testWorld.TryGetSingletonEntity<NetCodeTestPrefabCollection>(testWorld.ServerWorld);
+            prefab = testWorld.ServerWorld.EntityManager.GetBuffer<NetCodeTestPrefab>(prefabCollection)[0].Value;
+            testWorld.Connect();
+            testWorld.GoInGame();
+            return testWorld;
+        }
+
+        // Same movement on both worlds, on full ticks only: this smoothing is meant for ghosts that don't move on partial ticks (like GhostBehaviour ghosts).
+        // Register before the spawn so both sides agree from the ghost's first tick: registering later makes the client re-predict already
+        // simulated ticks with movement, a correction the smoothing blends in over the next tick, which the exact checks wouldn't tolerate
+        static void MoveGhostsOnFullTicks(NetCodeTestWorld testWorld, World world)
+        {
+            if (testWorld.GetSingleton<NetworkTime>(world).IsPartialTick)
+                return;
+            using var ghosts = world.EntityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp);
+            foreach (var ghost in ghosts)
+            {
+                var localTransform = world.EntityManager.GetComponentData<LocalTransform>(ghost);
+                localTransform.Position += world.Time.DeltaTime;
+                world.EntityManager.SetComponentData(ghost, localTransform);
+            }
+        }
+
+        [Test(Description = "With FullTicksOnly, client-side predicted ghosts only move on full ticks and can opt into visual smoothing (FullTickSmoothing). LocalToWorld should lerp between the last two fully predicted ticks on partial tick frames while LocalTransform stays tick accurate.")]
+        public async Task ClientPrediction_FullTickSmoothing_Works([Values] FullTickSmoothingMode mode)
+        {
+            // ticking frames at 1/60 with a 30Hz sim rate makes half the client frames end on a partial tick
+            using var testWorld = CreateClientFullTickSmoothingTestWorld(mode, GhostMode.Predicted, simulationTickRate: 30, out var prefab);
+            var clientWorld = testWorld.ClientWorlds[0];
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+
+            testWorld.ServerWorld.EntityManager.Instantiate(prefab);
+            testWorld.TickMultiple(16); // let the ghost spawn client-side and timings stabilize
+
+            var clientGhosts = clientWorld.EntityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(1, clientGhosts.Length);
+            var clientEnt = clientGhosts[0];
+
+            Assert.That(clientWorld.EntityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt), Is.EqualTo(mode == FullTickSmoothingMode.Interpolate), "NetcodeFullTickSmoothLocalToWorld presence on the client entity should match the authoring setting");
+
+            await SingleWorldHostSharedTest.ValidateClientFullTickSmoothing(testWorld, mode, clientWorld,
+                () => clientWorld.EntityManager.GetComponentData<LocalTransform>(clientEnt),
+                () =>
+                {
+                    var l2w = clientWorld.EntityManager.GetComponentData<LocalToWorld>(clientEnt);
+                    return new LocalTransform() { Position = l2w.Position, Rotation = l2w.Rotation };
+                });
+        }
+
+        [Test(Description = "With partial ticks enabled, prediction already moves the ghost every frame, so the per prefab FullTickSmoothing has no effect on clients: " +
+                            "NetcodeFullTickSmoothLocalToWorld is stripped from client prefabs at runtime, instances never carry it (not even through a prediction switch) and LocalToWorld follows LocalTransform. " +
+                            "Leaving it on would take the entity out of LocalToWorldSystem through its WriteGroup.")]
+        public void ClientPrediction_FullTickSmoothing_NoEffectWithPartialTicks()
+        {
+            using var testWorld = CreateClientFullTickSmoothingTestWorld(FullTickSmoothingMode.Interpolate, GhostMode.Interpolated, simulationTickRate: 30, out var prefab, NetcodeConfig.PartialTickMode.PartialTicks);
+            var clientWorld = testWorld.ClientWorlds[0];
+            var entityManager = clientWorld.EntityManager;
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+
+            testWorld.ServerWorld.EntityManager.Instantiate(prefab);
+            testWorld.TickMultiple(16);
+            using var clientGhosts = entityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(1, clientGhosts.Length);
+            var clientEnt = clientGhosts[0];
+            using var smoothingPrefabs = entityManager.CreateEntityQuery(new EntityQueryBuilder(Allocator.Temp).WithAll<GhostPrefabMetaData, Prefab, NetcodeFullTickSmoothLocalToWorld>().WithOptions(EntityQueryOptions.IncludePrefab)).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(0, smoothingPrefabs.Length, "partial ticks aren't known at conversion time, the client prefab is stripped at runtime instead");
+
+            // switch to predicted: prediction switching only adds what the prefab still carries
+            testWorld.GetSingletonRW<GhostPredictionSwitchingQueues>(clientWorld).ValueRW.ConvertToPredictedQueue.Enqueue(new ConvertPredictionEntry { TargetEntity = clientEnt, TransitionDurationSeconds = 0f });
+            testWorld.Tick();
+            Assert.IsTrue(entityManager.HasComponent<PredictedGhost>(clientEnt));
+            int partialTickFrames = 0;
+            for (int i = 0; i < 16; i++)
+            {
+                testWorld.Tick();
+                var networkTime = testWorld.GetSingleton<NetworkTime>(clientWorld);
+                if (networkTime.IsPartialTick)
+                    partialTickFrames++;
+                Assert.IsFalse(entityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt), $"predicted instances must not carry the smoothing component with partial ticks enabled. frame {i}");
+                Assert.AreEqual(entityManager.GetComponentData<LocalTransform>(clientEnt).Position, entityManager.GetComponentData<LocalToWorld>(clientEnt).Position, $"LocalToWorld should follow the partial tick LocalTransform. frame {i}");
+            }
+            Assert.That(partialTickFrames, Is.GreaterThan(0), "test setup issue: no partial tick frames were produced");
+        }
+
+        [Test(Description = "A server correction rolls the client back and re-predicts ticks that were already captured as smoothing targets. Smoothing means the visual never jumps, " +
+                            "so the targets are not refreshed for the re-predicted ticks: the next new full tick starts from the old Current (where the visual was heading) and blends " +
+                            "towards the corrected state over one tick. Teleports above the Capture snap distance are the exception.")]
+        public void ClientPrediction_FullTickSmoothing_BlendsCorrections()
+        {
+            using var testWorld = CreateClientFullTickSmoothingTestWorld(FullTickSmoothingMode.Interpolate, GhostMode.Predicted, simulationTickRate: 30, out var prefab);
+            var clientWorld = testWorld.ClientWorlds[0];
+            var serverEnt = testWorld.ServerWorld.EntityManager.Instantiate(prefab);
+            testWorld.TickMultiple(16);
+
+            using var clientGhosts = clientWorld.EntityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(1, clientGhosts.Length);
+            var clientEnt = clientGhosts[0];
+            Assert.IsTrue(clientWorld.EntityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt));
+
+            // both sides move the same way for a while, building up captured smoothing targets away from the origin
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+            testWorld.TickMultiple(8);
+
+            // stop moving and teleport server-side. The client can't predict this, it comes in as a rollback.
+            // Below the 5m smoothing snap distance so the stale targets get lerped instead of snapped, and 4 round trips exactly through the 1/1000 position quantization
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback = null;
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback = null;
+            var teleportPosition = new float3(0f, 0f, 4f);
+            testWorld.ServerWorld.EntityManager.SetComponentData(serverEnt, LocalTransform.FromPosition(teleportPosition));
+
+            float3 TickAccurate() => clientWorld.EntityManager.GetComponentData<LocalTransform>(clientEnt).Position;
+            float3 Rendered() => clientWorld.EntityManager.GetComponentData<LocalToWorld>(clientEnt).Position;
+
+            // the frame the correction lands on depends on the connection handshake timing (not stable run to run), so search for it, bounded.
+            // The mover already stopped, so the tick accurate position before landing is the last full tick, where the visual was heading: the blend must start from there
+            var preCorrectionPosition = TickAccurate();
+            int frame = 0;
+            for (; frame < 8 && !TickAccurate().Equals(teleportPosition); frame++)
+                testWorld.Tick();
+            Assert.That(frame, Is.LessThan(8), "test setup issue: the correction never reached the client");
+            Assert.AreNotEqual(teleportPosition, preCorrectionPosition, "test setup issue: the correction landed before the teleport");
+
+            // the rendered position keeps interpolating towards the pre-correction position until the next new full tick, then blends from there to the correction over one tick.
+            // Same fraction choice as FullTickSmoothingSystem: a full tick frame displays the previous full tick
+            int blendingFrames = 0;
+            for (frame = 0; !Rendered().Equals(teleportPosition); frame++)
+            {
+                Assert.That(frame, Is.LessThan(6), "the blend should be over after the next two new full ticks");
+                var rendered = Rendered();
+                if (rendered.z > preCorrectionPosition.z)
+                {
+                    var networkTime = testWorld.GetSingleton<NetworkTime>(clientWorld);
+                    Assert.AreEqual(math.lerp(preCorrectionPosition, teleportPosition, networkTime.IsPartialTick ? networkTime.ServerTickFraction : 0f), rendered, $"the rendered position should blend from the pre-correction position towards the correction. frame {frame}");
+                    blendingFrames++;
+                }
+                else
+                    Assert.AreEqual(0, blendingFrames, $"the rendered position should not go back once the blend started. frame {frame}");
+                testWorld.Tick();
+            }
+            Assert.That(blendingFrames, Is.GreaterThan(0), "the blend should have been visible on at least one frame: the correction should not snap in");
+        }
+
+        [Test(Description = "NetcodeFullTickSmoothLocalToWorld is PredictedClient only: interpolated instances of a prefab with FullTickSmoothing enabled must not carry it " +
+                            "(its LocalToWorld WriteGroup would take them out of LocalToWorldSystem for nothing), prediction switching adds and removes it. " +
+                            "Prediction switching smoothing is a decaying offset on top of the ghost's base visual. With FullTickSmoothing that base is the interpolated LocalToWorld, " +
+                            "not LocalTransform, and the transition starts from what was rendered last frame. Otherwise both switch directions hop by up to one tick of movement.")]
+        public void ClientPrediction_FullTickSmoothing_ComposesWithPredictionSwitching()
+        {
+            using var testWorld = CreateClientFullTickSmoothingTestWorld(FullTickSmoothingMode.Interpolate, GhostMode.Interpolated, simulationTickRate: 60, out var prefab);
+            var clientWorld = testWorld.ClientWorlds[0];
+            var entityManager = clientWorld.EntityManager;
+            testWorld.ServerWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world => MoveGhostsOnFullTicks(testWorld, world);
+
+            testWorld.ServerWorld.EntityManager.Instantiate(prefab);
+            testWorld.TickMultiple(16);
+            using var clientGhosts = entityManager.CreateEntityQuery(typeof(GhostInstance), typeof(LocalTransform)).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(1, clientGhosts.Length);
+            var clientEnt = clientGhosts[0];
+            Assert.IsFalse(entityManager.HasComponent<PredictedGhost>(clientEnt), "test setup issue: the ghost should spawn interpolated");
+            Assert.IsFalse(entityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt), "interpolated instances must not carry the full tick smoothing component");
+            // without the component (and its WriteGroup), LocalToWorldSystem owns LocalToWorld
+            Assert.AreEqual(entityManager.GetComponentData<LocalTransform>(clientEnt).Position, entityManager.GetComponentData<LocalToWorld>(clientEnt).Position, "LocalToWorld of an interpolated instance should follow its LocalTransform");
+
+            // what FullTickSmoothingSystem displays this frame for a predicted instance
+            float3 InterpolatedBase()
+            {
+                var networkTime = testWorld.GetSingleton<NetworkTime>(clientWorld);
+                var cache = entityManager.GetComponentData<NetcodeFullTickSmoothLocalToWorld>(clientEnt);
+                return math.lerp(cache.LastPosition, cache.CurrentPosition, networkTime.IsPartialTick ? networkTime.ServerTickFraction : 0f);
+            }
+            // SwitchPredictionSmoothingJob: base minus the decaying offset. InitialPosition holds the offset once the transition started (CurrentFactor > 0)
+            float3 SwitchSmoothed(float3 basePosition)
+            {
+                var smoothing = entityManager.GetComponentData<SwitchPredictionSmoothing>(clientEnt);
+                return basePosition - math.lerp(smoothing.InitialPosition, float3.zero, smoothing.CurrentFactor);
+            }
+
+            ref var switchingQueues = ref testWorld.GetSingletonRW<GhostPredictionSwitchingQueues>(clientWorld).ValueRW;
+
+            // interpolated -> predicted: the transition must start from the rendered position and sit on top of our interpolation until it fades out
+            var renderedBeforeSwitch = entityManager.GetComponentData<LocalToWorld>(clientEnt).Position;
+            switchingQueues.ConvertToPredictedQueue.Enqueue(new ConvertPredictionEntry { TargetEntity = clientEnt, TransitionDurationSeconds = 0.25f });
+            testWorld.Tick();
+            Assert.IsTrue(entityManager.HasComponent<PredictedGhost>(clientEnt));
+            Assert.IsTrue(entityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt), "switching to predicted should add the full tick smoothing component");
+            Assert.IsTrue(entityManager.HasComponent<SwitchPredictionSmoothing>(clientEnt));
+            // GhostUpdateSystem bumps GhostUpdateVersion after the switch and before TransformSystemGroup, so SkipVersion doesn't skip the switch frame
+            Assert.That(entityManager.GetComponentData<SwitchPredictionSmoothing>(clientEnt).CurrentFactor, Is.GreaterThan(0f), "the transition should start on the switch frame");
+            // the offset was computed against our interpolated base, starting from what was on screen before the switch
+            Assert.AreEqual(InterpolatedBase() - renderedBeforeSwitch, entityManager.GetComponentData<SwitchPredictionSmoothing>(clientEnt).InitialPosition, "switch smoothing should start from the rendered position, offset from the interpolated base");
+            int transitionFrames = 0;
+            while (entityManager.HasComponent<SwitchPredictionSmoothing>(clientEnt))
+            {
+                Assert.AreEqual(SwitchSmoothed(InterpolatedBase()), entityManager.GetComponentData<LocalToWorld>(clientEnt).Position, $"switch smoothing should apply its offset on top of the interpolated base. transition frame {transitionFrames}");
+                Assert.That(transitionFrames, Is.LessThan(60), "test setup issue: the transition never ended");
+                testWorld.Tick();
+                transitionFrames++;
+            }
+            // handed over: nothing to hop to, the visual is exactly our interpolation
+            Assert.AreEqual(InterpolatedBase(), entityManager.GetComponentData<LocalToWorld>(clientEnt).Position, "after the transition the visual should be exactly the full tick smoothing");
+            testWorld.TickMultiple(4);
+
+            // predicted -> interpolated: our component goes away, the base is LocalTransform again, and the transition starts from our last rendered position
+            renderedBeforeSwitch = entityManager.GetComponentData<LocalToWorld>(clientEnt).Position;
+            switchingQueues.ConvertToInterpolatedQueue.Enqueue(new ConvertPredictionEntry { TargetEntity = clientEnt, TransitionDurationSeconds = 0.25f });
+            testWorld.Tick();
+            Assert.IsFalse(entityManager.HasComponent<PredictedGhost>(clientEnt));
+            Assert.IsFalse(entityManager.HasComponent<NetcodeFullTickSmoothLocalToWorld>(clientEnt), "switching back to interpolated should remove the full tick smoothing component");
+            Assert.IsTrue(entityManager.HasComponent<SwitchPredictionSmoothing>(clientEnt));
+            Assert.That(entityManager.GetComponentData<SwitchPredictionSmoothing>(clientEnt).CurrentFactor, Is.GreaterThan(0f), "the transition should start on the switch frame");
+            Assert.AreEqual(entityManager.GetComponentData<LocalTransform>(clientEnt).Position - renderedBeforeSwitch, entityManager.GetComponentData<SwitchPredictionSmoothing>(clientEnt).InitialPosition, "switch smoothing should start from the rendered position, offset from LocalTransform");
+            Assert.AreEqual(SwitchSmoothed(entityManager.GetComponentData<LocalTransform>(clientEnt).Position), entityManager.GetComponentData<LocalToWorld>(clientEnt).Position);
         }
 
         [Test]

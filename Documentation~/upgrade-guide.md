@@ -1,10 +1,10 @@
 # Upgrade from 1.x to 7.x
 
-Version 7.0.0 of Netcode for Entities renames the `NetCode` namespace to `Netcode` and changes several defaults. Refer to the following sections for the changes that affect your project and the steps to take for each one.
+Version 7.0.0 of Unity Netcode renames the `NetCode` namespace to `Netcode` and changes several defaults. Refer to the following sections for the changes that affect your project and the steps to take for each one.
 
 ## Update NetCode namespaces to Netcode
 
-In earlier versions, Netcode for Entities used the `NetCode` namespace and type names with a capital C. Version 7.0.0 updates all namespaces and type names to use `Netcode` with a lowercase c. The auto updater makes this transition easier. If you experience issues with the auto updater, report using the [Unity Bug Reporter](https://unity.com/releases/editor/qa/bug-reporting).
+In earlier versions, Unity Netcode used the `NetCode` namespace and type names with a capital C. Version 7.0.0 updates all namespaces and type names to use `Netcode` with a lowercase c. The auto updater makes this transition easier. If you experience issues with the auto updater, report using the [Unity Bug Reporter](https://unity.com/releases/editor/qa/bug-reporting).
 
 > [!WARNING]
 > The auto updater and the commands in this section modify your files in place. Commit or back up your work before you update your project.
@@ -72,6 +72,32 @@ Version 7.0.0 also introduces a breaking change to the default host mode for cli
 Single-world host mode differs from binary-worlds host mode in ways that don't produce compile errors, so you might only notice them as unexpected behavior at runtime. For example, client systems run in the host's world alongside the server systems, and those client systems receive every player's input rather than only the local player's. Before you migrate, refer to [Limitations and considerations](single-world-host-mode.md#limitations-and-considerations) for the full list of differences.
 
 To keep the previous behavior, set **Host World Mode Selection** to **Binary Worlds** on your global `NetcodeConfig` asset.
+
+## Servers and clients no longer need to have the same prefabs registered
+
+Previously, a client would be force disconnected if the server had registered prefabs that the client had not registered, and both had to register prefabs in the same order. With a non-zero `NetcodeConfig.GhostPrefabLoadingTimeout`, clients can register prefabs in any order: the client reports which prefabs it has loaded, and the server only sends ghosts of those types. A value of `-1` never disconnects the client, and a value greater than zero disconnects it if a prefab is still missing after that many seconds. To keep the previous behavior, set `GhostPrefabLoadingTimeout` to `0`. Use the same value on the client and the server.
+
+## Ghost state replication is now enabled by default
+
+Previously, a connection only processed RPCs until your game logic added the `NetworkStreamInGame` component to it, on both the client and the server, typically after exchanging an RPC to establish that both parties are ready. Netcode now adds `NetworkStreamInGame` automatically on both sides as soon as a connection is fully connected (has a `NetworkId`), enabling ghost state replication, so snapshots and commands start flowing immediately. 
+
+Existing in-game handling code might be unaffected or in a harmless state even with automatic in-game enabled. Adding `NetworkStreamInGame` to a connection that already has it is harmless, and any queries or systems that add `NetworkStreamInGame` components when it's missing will now do nothing. However, systems that perform initialization or some setup logic when seeing connections without the `NetworkStreamInGame` component will now never run and will need to be modified.
+
+If your project relies on the connection staying RPC-only until your game logic places it in game, set **Automatic State Replication** to false on your global `NetcodeConfig` asset to keep the previous behavior. Refer to [Network connection](network-connection.md).
+
+## Partial ticks are now a project setting
+
+Client prediction can now run full ticks only, for both ECS systems and `GhostBehaviour`, through `NetcodeConfig.PartialTickModeSelection` on your `NetcodeConfig` asset. **Full Ticks Only** is the default for projects created with 7.0+. Projects with an existing `NetcodeConfig` asset aren't affected: the asset has no value for this setting and keeps **Partial Ticks**, the behavior they had before. Refer to [Full ticks only](intro-to-prediction.md#full-ticks-only) before switching an existing project, in particular for the input latency and the per-prefab **Full Tick Smoothing** setting that replaces partial ticks for visual smoothness.
+
+Projects created before `NetcodeConfig` was made required (package version 6.7.0) get a new asset on upgrade, so **Full Ticks Only**. Set **Partial Tick Mode Selection** back to **Partial Ticks** to keep the previous default behavior.
+
+## Single-world host smoothing renamed to Full Tick Smoothing
+
+The per-prefab **SingleWorldHostInterpolationSmoothing** setting now also smooths client predicted ghosts when partial ticks are disabled, and is renamed **Full Tick Smoothing**. Existing prefabs keep their value. The following APIs are deprecated with a warning, are rewritten by the API updater, and will be removed in version 7.3.0:
+
+- `BaseGhostSettings.SingleWorldHostInterpolationSmoothing` and `GhostPrefabCreation.Config.SingleWorldHostInterpolationSmoothing` → `FullTickSmoothing`
+- `SingleWorldHostInterpolationMode` → `FullTickSmoothingMode`
+- `NetcodeSmoothHostLocalToWorld` → `NetcodeFullTickSmoothLocalToWorld`. Hosts still add the old component next to the new one until it's removed, so queries on it keep matching.
 
 ## Additional resources
 

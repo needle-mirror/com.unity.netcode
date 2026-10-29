@@ -4,14 +4,14 @@ Each client sends a continuous command stream to the server when [`NetworkStream
 
 The connection is always kept alive, even if the client doesn't control any entities or generate any inputs that need to be transmitted to the server. The command packet is sent regularly on the timescale described in [Collecting and sending input from the client](#collecting-and-sending-input-from-the-client), automatically acknowledging received snapshots and reporting other important information to the server.
 
-## Ownership in Netcode for Entities
+## Ownership in Unity Netcode 
 
-Netcode for Entities defines an owner as the connection that has input authority over a ghost. If a given client owns a ghost, it can affect that ghost with its inputs. Other clients can predict the ghost, but don't have the local inputs required to precisely predict it and rely on other heuristics (such as current velocity and acceleration).
+Unity Netcode defines an owner as the connection that has input authority over a ghost. If a given client owns a ghost, it can affect that ghost with its inputs. Other clients can predict the ghost, but don't have the local inputs required to precisely predict it and rely on other heuristics (such as current velocity and acceleration).
 
 For example, if a client predicted spawns a missile, then, although that client doesn't continue to send inputs to the missile ghost directly, its inputs still caused the missile to exist. So that client has input authority over (in other words: ghost ownership over) the missile.
 
 > [!NOTE]
-> Note that input authority is a distinct concept to simulation authority. The simulation authority is the machine (or role) that has the authority to simulate the authoritative outcome for a ghost driven by inputs, which is given to the server role in Netcode for Entities, by default.
+> Note that input authority is a distinct concept to simulation authority. The simulation authority is the machine (or role) that has the authority to simulate the authoritative outcome for a ghost driven by inputs, which is given to the server role in Unity Netcode, by default.
 > Example: The input authority for a FPS character controller will be one of the players (denoted by `GhostOwner`), but the client is only allowed to predict the outcome of this character controller -- the actual simulation authority of this character controller remains with the server. The server role is also allowed to destroy, respawn, and modify the character controller entity in any other way.
 > Similarly, because clients are not the simulation authority over other ghosts (like missiles), clients are only permitted to predict the spawn of ghosts.
 
@@ -22,7 +22,7 @@ For example, if a client predicted spawns a missile, then, although that client 
 
 The recommended method for handling user inputs is to create an input component data struct that inherits the [`IInputComponentData`](xref:Unity.Netcode.IInputComponentData) interface. Then you can add command data to the buffer and retrieve it when processing. Unity handles inputs automatically through code-generated systems, as long as you set up the input gathering and input processing systems separately.
 
-Your `IInputComponentData` component needs to be on the target ghost at baking time, then Netcode for Entities baking will set up and generate appropriate commands and serializers for you. Because the input struct implementing `IInputComponentData` is baked by `ICommandData`, [the 1024 bytes limit for the payload](#icommanddata-serialization-and-payload-limit) also applies.
+Your `IInputComponentData` component needs to be on the target ghost at baking time, then Unity Netcode baking will set up and generate appropriate commands and serializers for you. Because the input struct implementing `IInputComponentData` is baked by `ICommandData`, [the 1024 bytes limit for the payload](#icommanddata-serialization-and-payload-limit) also applies.
 
 > [!NOTE]
 > Per prefab overrides done in the ghost authoring component inspector are disabled for input components and their companion buffer. You can add a ghost component attribute on the input component in code and it will apply to the buffer as well.
@@ -42,6 +42,8 @@ In a standard input component data struct, you'll have these systems set up:
 
 With `IInputComponentData` handling it looks like this with code-generated systems:
 
+- Restore input component from command buffer (client loop)
+  - Right before gathering, write the latest input stored in the command buffer back into the input component, so incremental values (like mouse look) sum correctly across frames. Runs with forced input latency, and always when partial ticks are off (refer to [Full ticks only](intro-to-prediction.md#full-ticks-only)). Write your inputs in `GhostInputSystemGroup` only, anything written elsewhere is overwritten.
 - Gather input system (client loop)
   - Take input events and save them in the input component data. This happens in `GhostInputSystemGroup`.
 - Copy input to command buffer (client loop)
@@ -51,7 +53,7 @@ With `IInputComponentData` handling it looks like this with code-generated syste
 - Process input system (server or prediction loop)
   - Take current input component and process the values. This usually happens in `PredictedSimulationSystemGroup`.
 
-The first and last steps are the same (as with the single-player input handling), and these are the only systems you need to write/manage. An important difference - with Netcode-enabled input - is that the processing system can be called multiple times per tick, as previous ticks (rollbacks) are handled.
+The gather and process steps are the same (as with the single-player input handling), and these are the only systems you need to write/manage. An important difference - with Netcode-enabled input - is that the processing system can be called multiple times per tick, as previous ticks (rollbacks) are handled.
 
 ### Example code
 
@@ -102,7 +104,7 @@ sequenceDiagram
 
 ### `ICommandData` serialization and payload limit
 
-When using `ICommand`, Netcode for Entities automatically generates command serialization code in the [`CommandSendSystemGroup`](xref:Unity.Netcode.CommandSendSystemGroup). Each individual command is serialized and queued in the [`OutgoingCommandDataStreamBuffer`](xref:Unity.Netcode.OutgoingCommandDataStreamBuffer) (present on the network connection) by its own code-generated system. The `CommandSendPacketSystem` is then responsible for flushing the outgoing buffer on the timescale described in [Collecting and sending input from the client](#collecting-and-sending-input-from-the-client).
+When using `ICommand`, Unity Netcode automatically generates command serialization code in the [`CommandSendSystemGroup`](xref:Unity.Netcode.CommandSendSystemGroup). Each individual command is serialized and queued in the [`OutgoingCommandDataStreamBuffer`](xref:Unity.Netcode.OutgoingCommandDataStreamBuffer) (present on the network connection) by its own code-generated system. The `CommandSendPacketSystem` is then responsible for flushing the outgoing buffer on the timescale described in [Collecting and sending input from the client](#collecting-and-sending-input-from-the-client).
 
 In addition to the most recent input, inputs from the previous `n` ticks are also included to provide redundancy in the case of packet loss (where `n` is defined by [`ClientTickRate.TargetCommandSlack`](xref:Unity.Netcode.ClientTickRate.TargetCommandSlack) plus [`ClientTickRate.NumAdditionalCommandsToSend`](xref:Unity.Netcode.ClientTickRate.NumAdditionalCommandsToSend), with a default value of 4). Each redundant command is delta compressed against the command for the current tick. The final serialized data looks something like the following:
 
@@ -134,7 +136,7 @@ For automatic command targeting to work, the following must also be true of your
 - The ghost is `Predicted` or `OwnerPredicted` (you can't use an `ICommandData` to control interpolated ghosts).
 - The [`AutoCommandTarget.Enabled`](xref:Unity.Netcode.AutoCommandTarget) flag must be set to true.
 
-If you're not using `AutoCommandTarget`, your game code must set the [`CommandTarget`](xref:Unity.Netcode.CommandTarget) on the connection entity to reference the entity that the `ICommandData` component has been attached to. You can have multiple `ICommandData`s in your game, and Netcode for Entities will only send the `ICommandData` for the entity that `CommandTarget` points to.
+If you're not using `AutoCommandTarget`, your game code must set the [`CommandTarget`](xref:Unity.Netcode.CommandTarget) on the connection entity to reference the entity that the `ICommandData` component has been attached to. You can have multiple `ICommandData`s in your game, and Unity Netcode will only send the `ICommandData` for the entity that `CommandTarget` points to.
 
 When you need to access inputs from the buffer, you can use an extension method for `DynamicBuffer<ICommandData>` called `GetDataAtTick`, which gets the matching tick for a specific frame. You can also use the `AddCommandData` utility method (which adds more commands to the ring-buffer for you).
 

@@ -19,25 +19,27 @@ namespace Unity.Netcode.Tests
     }
 
     // We need to declare the type outside of the class since nesting doesn't work at the moment
+    /// <summary>
+    /// Test custom message used to verify RPC invoke and query.
+    /// </summary>
     [CustomMessage]
-#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
-    public
-#else
-    internal
-#endif // NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
-    partial struct TestAttributeRPC
+    public partial struct TestAttributeRPC
     {
+        /// <summary>
+        /// Payload carried by the message.
+        /// </summary>
         public int dummyData;
     }
 
+    /// <summary>
+    /// Test custom message used to verify that the handle method is called on receive.
+    /// </summary>
     [CustomMessage]
-#if NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
-    public
-#else
-    internal
-#endif // NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL
-    partial struct TestHandleRPC
+    public partial struct TestHandleRPC
     {
+        /// <summary>
+        /// Payload carried by the message.
+        /// </summary>
         public int dummyData;
 
         void Handle()
@@ -45,7 +47,7 @@ namespace Unity.Netcode.Tests
             NetcodeRPCTests.TestHandleRemoteCalled = true;
         }
     }
-    
+
     internal partial class RemoteStaticMethods
     {
         public enum RemoteStaticMethodsTests

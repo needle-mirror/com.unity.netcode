@@ -1,6 +1,6 @@
 # Optimize performance
 
-Optimize the performance of your game in Netcode for Entities.
+Optimize the performance of your game in Unity Netcode.
 
 | **Topic**                       | **Description**                  |
 | :------------------------------ | :------------------------------- |

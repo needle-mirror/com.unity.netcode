@@ -1223,7 +1223,7 @@ namespace Unity.Netcode.Tests
                 }
 
                 // Need to wait until player ghost is spawned on clients via server snapshot
-                for (int i = 0; i < 4; ++i)
+                for (int i = 0; i < 5; ++i)
                     testWorld.Tick();
 
                 // Set owner on client side as well
@@ -2796,6 +2796,84 @@ namespace Unity.Netcode.Tests
                 Assert.AreEqual(3000+nextIndex, anotherBuffer[1].ValueOne);
                 Assert.AreEqual(4000+nextIndex, anotherBuffer[1].ValueTwo);
             }
+        }
+
+        [Test(Description = "The in-game status of the previous host connection must be restored on the new host")]
+        [DisableSingleWorldHostTest]
+        public void InGameStatusIsRestoredProperly([Values] bool autoReplication)
+        {
+            const int k_ClientCount = 2;
+            const int k_OutOfGameClientId = 1;
+            using (var testWorld = new NetCodeTestWorld())
+            {
+                NetcodeConfig.Global.AutomaticStateReplication = autoReplication;
+                testWorld.Bootstrap(true, typeof(ServerHostMigrationSystem));
+                testWorld.CreateWorlds(true, k_ClientCount);
+
+                for (int i = 0; i < k_ClientCount; ++i)
+                {
+                    testWorld.ClientWorlds[i].EntityManager.CreateEntity(ComponentType.ReadOnly<EnableHostMigration>());
+                    CreatePrefabWithInputs(testWorld.ClientWorlds[i].EntityManager);
+                }
+                testWorld.ServerWorld.EntityManager.CreateEntity(ComponentType.ReadOnly<EnableHostMigration>());
+                CreatePrefabWithInputs(testWorld.ServerWorld.EntityManager);
+
+                testWorld.Connect(maxSteps: 10);
+                if (!autoReplication)
+                    testWorld.GoInGame();
+                testWorld.TickMultiple(4);
+
+                var serverConnectionQuery = testWorld.ServerWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<NetworkId>());
+                Assert.AreEqual(k_ClientCount, serverConnectionQuery.CalculateEntityCount());
+                foreach (var connection in serverConnectionQuery.ToEntityArray(Allocator.Temp))
+                    Assert.IsTrue(testWorld.ServerWorld.EntityManager.HasComponent<NetworkStreamInGame>(connection), autoReplication ? "Connections should be in game automatically" : "Connections should be in game after GoInGame");
+                serverConnectionQuery.Dispose();
+
+                // Take one client's connection out of game on the server
+                var outOfGameNetworkId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[k_OutOfGameClientId]).Value;
+                var inGameNetworkId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value;
+                testWorld.ServerWorld.EntityManager.RemoveComponent<NetworkStreamInGame>(FindClientConnectionOnServer(testWorld, outOfGameNetworkId));
+                testWorld.TickMultiple(4);
+
+                testWorld.ServerWorld.EntityManager.CompleteAllTrackedJobs();
+                GetHostMigrationData(testWorld, out var migrationData);
+
+                // Simulate server going down and a host migration being triggered
+                DisconnectServerAndCreateNewServerWorld(testWorld, ref migrationData);
+                WaitForClientDisconnect(testWorld, k_ClientCount);
+                testWorld.TickMultiple(2);
+                testWorld.StartSeverListen();
+                for (int i = 0; i < k_ClientCount; ++i)
+                    testWorld.ConnectSingleClientWorld(i);
+                // Allow connections to re-established and the in-game status deployed
+                testWorld.TickMultiple(4);
+
+                // The clients keep their network ids across the migration
+                Assert.AreEqual(inGameNetworkId, testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value);
+                Assert.AreEqual(outOfGameNetworkId, testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[k_OutOfGameClientId]).Value);
+
+                // Validate the in-game status is correct
+                var inGameConnection = FindClientConnectionOnServer(testWorld, inGameNetworkId);
+                var pausedConnection = FindClientConnectionOnServer(testWorld, outOfGameNetworkId);
+                Assert.IsTrue(testWorld.ServerWorld.EntityManager.HasComponent<NetworkStreamIsReconnected>(inGameConnection));
+                Assert.IsTrue(testWorld.ServerWorld.EntityManager.HasComponent<NetworkStreamIsReconnected>(pausedConnection));
+                Assert.IsTrue(testWorld.ServerWorld.EntityManager.HasComponent<NetworkStreamInGame>(inGameConnection), "Connection that was in game before the migration should be in game again");
+                Assert.IsFalse(testWorld.ServerWorld.EntityManager.HasComponent<NetworkStreamInGame>(pausedConnection), "Connection that was out of game before the migration should still be out of game" + (autoReplication ? ", despite automatic in game connections" : ""));
+            }
+        }
+
+        static Entity FindClientConnectionOnServer(NetCodeTestWorld testWorld, int networkId)
+        {
+            using var query = testWorld.ServerWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<NetworkId>());
+            var entities = query.ToEntityArray(Allocator.Temp);
+            var ids = query.ToComponentDataArray<NetworkId>(Allocator.Temp);
+            for (int i = 0; i < ids.Length; ++i)
+            {
+                if (ids[i].Value == networkId)
+                    return entities[i];
+            }
+            Assert.Fail($"No server connection with NetworkId {networkId}");
+            return Entity.Null;
         }
     }
 }

@@ -385,7 +385,7 @@ namespace Unity.Netcode.Tests
                 testWorld.Connect();
                 testWorld.GoInGame();
 
-                testWorld.TickMultiple(4); // 4 ticks for predicted spawn
+                testWorld.TickUntilClientsHaveAllGhosts();
                 var clientEnt = testWorld.ClientWorlds[0].EntityManager.CreateEntityQuery(typeof(GhostValueSerializer)).GetSingletonEntity();
 
                 var serverVal = testWorld.ServerWorld.EntityManager.GetComponentData<GhostValueSerializer>(serverEnt);
@@ -1017,9 +1017,7 @@ namespace Unity.Netcode.Tests
                 ghostSendSystemData.DefaultSnapshotPacketSize = maxMessageSize;
             }
 
-            testWorld.Tick();
-            testWorld.Tick();
-            testWorld.Tick();
+            testWorld.TickMultiple(4);
             var clientId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value;
 #if NETCODE_DEBUG // These warnings only appear when NETCODE_DEBUG is defined, but the fatal error makes it through.
             for(int i = 0; i < GhostSystemConstants.MaxSnapshotSendAttempts - 1; i++)

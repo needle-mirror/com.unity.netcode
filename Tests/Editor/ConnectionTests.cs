@@ -42,11 +42,12 @@ namespace Unity.Netcode.Tests
 
         [Test]
         [Category(NetcodeTestCategories.Smoke)]
-        public void ConnectSingleClient()
+        public void ConnectSingleClient([Values] bool autoReplication)
         {
             bool isHost = NetCodeTestWorld.OverrideUseSingleWorldHost;
             using (var testWorld = new NetCodeTestWorld())
             {
+                NetcodeConfig.Global.AutomaticStateReplication = autoReplication;
                 testWorld.Bootstrap(true, typeof(CheckConnectionSystem));
                 testWorld.CreateWorlds(true, 1);
 
@@ -61,7 +62,8 @@ namespace Unity.Netcode.Tests
                 Assert.AreEqual(isHost ? 2 : 1, testWorld.ServerWorld.GetExistingSystemManaged<CheckConnectionSystem>().numConnected);
                 Assert.AreEqual(1, testWorld.ClientWorlds[0].GetExistingSystemManaged<CheckConnectionSystem>().numConnected);
 
-                testWorld.GoInGame();
+                if (!autoReplication)
+                    testWorld.GoInGame();
                 for (int i = 0; i < 16; ++i)
                     testWorld.Tick();
 
@@ -591,7 +593,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test]
-        public void ProtocolVersionFromUnityVersion()
+        public void ProtocolVersionFromPackageVersion()
         {
             using (var testWorld = new NetCodeTestWorld())
             {
@@ -601,11 +603,14 @@ namespace Unity.Netcode.Tests
                 for (int i = 0; i < 16; ++i)
                     testWorld.Tick();
 
-                // Ensure the version is being generated from the unity version and not the hard coded fallback value
-                // Just checking it's bigger than 6000.0.0 converted to int like the NetcodeVersion
+                // Ensure the version is being generated from the package version and not the hard coded fallback value
+                var packageInfo = UnityEditor.PackageManager.PackageInfo.FindForAssembly(typeof(NetcodeConfig).Assembly);
+                Assert.IsNotNull(packageInfo);
+                var expectedVersion = NetworkProtocolVersion.ParseNetcodeVersion(packageInfo.version);
+                Assert.Greater(expectedVersion, 0);
                 var serverVersion = testWorld.GetSingleton<NetworkProtocolVersion>(testWorld.ServerWorld);
-                var unity6BaseVersion = 6000 << 16;
-                Assert.IsTrue(serverVersion.NetCodeVersion > unity6BaseVersion);
+                Assert.AreEqual(expectedVersion, serverVersion.NetCodeVersion);
+                Assert.AreEqual(expectedVersion, NetworkProtocolVersion.DefaultNetCodeVersion);
             }
         }
 

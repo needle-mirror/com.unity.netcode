@@ -2,7 +2,7 @@
 
 After creating ghost prefabs (and defining how they're [synchronized](ghost-snapshots.md#synchronize-ghost-components-and-fields) between the client and server), [ghosts](ghost-snapshots.md#ghosts) can spawned by:
 
-- Instantiating them on your server via server simulation logic. All entities instantiated from a ghost prefab by the server are automatically spawned and replicated to the client. The spawning and despawning is handled by the Netcode for Entities package.
+- Instantiating them on your server via server simulation logic. All entities instantiated from a ghost prefab by the server are automatically spawned and replicated to the client. The spawning and despawning is handled by the Unity Netcode package.
 - Instantiating ghosts prefabs configured as `Predicted` or `OwnerPredicted` on the client [using predicted spawning](#implement-predicted-spawning-for-player-spawned-objects).
 - By adding instances of ghost prefabs inside a sub-scene (in-scene placed objects). See [pre-spawned](#pre-spawned-ghosts) for more details.
 
@@ -40,12 +40,12 @@ You can spawn a ghost on clients in multiple different ways, as described in the
 | Predicted spawning for client-predicted player spawns | The spawned ghost is [predicted](prediction-n4e.md), and typically instantiated in response to inputs raised on the client. This usually applies to objects that the player spawns, like in-game bullets or rockets that the player fires. Refer to [implementing predicted spawning for player-spawned objects](#implement-predicted-spawning-for-player-spawned-objects) for more information. Predictively spawning ghosts in this way removes round trip spawn delays and reduces perceived latency, improving gameplay quality. If/when the server authoritative snapshot data arrives for the ghost object, we first map our predicted spawn entity to the real ghost entity (in a process known as 'Ghost Classification'), and then the `GhostUpdateSystem` applies the data directly to the predicted ghost, and plays back the local inputs that have happened since that time. If the predictive spawn was created by the client in error, the prediction error is corrected by destroying the predicted ghost.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | Pre-spawned Ghost (i.e. Ghost Prespawns)              | All ghost prefabs dragged into a sub scene - at authoring time - are considered prespawns. These are typically level-specific gameplay entities like spawn points, destructible rocks, openable doors, loot chests, weapon pickups etc. [See details of pre-spawned ghosts](#pre-spawned-ghosts).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 
-Netcode for Entities doesn't require a specific spawn message for client-side ghosts. When the client receives a new ghost ID from the server, it's treated as an implicit spawn and the ghost is assigned a [spawn type](#spawn-types) based on a set of classification systems.
+Unity Netcode doesn't require a specific spawn message for client-side ghosts. When the client receives a new ghost ID from the server, it's treated as an implicit spawn and the ghost is assigned a [spawn type](#spawn-types) based on a set of classification systems.
 
 Once you have the spawn type, the [`GhostSpawnSystem`](xref:Unity.Netcode.GhostSpawnSystem) handles instantiating the new entity.
 
 > [!NOTE]
-> Ghost entities can only be spawned if the ghost prefabs are loaded in the world. Server and client need to agree on the prefabs they have and the server will only replicate to the client ghosts for which the client has the prefab.
+> Ghost entities can only be spawned if the ghost prefabs are loaded in the world. When `NetcodeConfig.GhostPrefabLoadingTimeout` isn't `0`, the client reports which prefabs it has loaded, in any order, and the server only replicates ghosts whose prefabs the client has. When it's `0`, the client must load the prefabs before the server replicates their ghosts, otherwise the client disconnects.
 
 ## Implement predicted spawning for player-spawned objects
 
@@ -74,7 +74,7 @@ In the prediction system code, the [`NetworkTime.IsFirstTimeFullyPredictingTick`
 
 Clients shouldn't be allowed to spawn an entity until:
 
-1. A singleton `NetworkStreamConnectionInGame` exists. This is a necessary requirement because otherwise the created entity will be disposed of automatically.
+1. A singleton `NetworkStreamInGame` exists. This is a necessary requirement because otherwise the created entity will be disposed of automatically.
 2. The `GhostCollectionPrefab` buffer has been initialized (length > 0) and:
     - A ghost prefab matching the spawned entity `GhostType` component exists in that buffer.
     - Alternatively, an entry in the `GhostCollection.GhostTypeToColletionIndex` hashmap is present (this is a faster check).
@@ -98,7 +98,7 @@ This can alleviate some misprediction errors caused by ghost-ghost interaction (
 
 The process of matching a predicted spawned ghost to its server-authoritative counterpart is referred to as classification. If classification fails, the locally predicted spawn is deleted after a grace period.
 
-Netcode for Entities provides a default classification strategy to automatically handle all the client-spawned predicted objects by the client, which is implemented by the [`GhostSpawnClassificationSystem`](xref:Unity.Netcode.GhostSpawnClassificationSystem).
+Unity Netcode provides a default classification strategy to automatically handle all the client-spawned predicted objects by the client, which is implemented by the [`GhostSpawnClassificationSystem`](xref:Unity.Netcode.GhostSpawnClassificationSystem).
 
 The `GhostSpawnClassificationSystem` uses a tick-based check to match newly received ghosts with any of the
 client-predicted spawned ones based on their types and spawning tick (within a five-tick window).
@@ -202,7 +202,7 @@ All the pre-spawn ghost ID setup described in the previous paragraphs is done au
 
 #### Dynamically loading subscenes with pre-spawned ghosts
 
-You can load a subscene at runtime with pre-spawned ghosts while you're already in-game and the pre-spawned ghosts are automatically handled and synchronized. You can also unload subscenes that contain pre-spawned ghosts on demand. Netcode for Entities handles it automatically, and the server stops reporting the pre-spawned ghosts for sections the client has unloaded.
+You can load a subscene at runtime with pre-spawned ghosts while you're already in-game and the pre-spawned ghosts are automatically handled and synchronized. You can also unload subscenes that contain pre-spawned ghosts on demand. Unity Netcode handles it automatically, and the server stops reporting the pre-spawned ghosts for sections the client has unloaded.
 
 ## Additional resources
 

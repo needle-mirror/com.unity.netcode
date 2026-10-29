@@ -51,7 +51,7 @@ Use the `SendDataForChildEntity` property of `GhostComponentAttribute` to specif
 
 To specify which clients a component is replicated to (based on whether the ghost is interpolated or predicted on that client), use the `SendTypeOptimization` property of `GhostComponentAttribute.` `SendTypeOptimization` can be one of the following, as defined by [`GhostSendType`](xref:Unity.Netcode.GhostSendType).
 
-* `DontSend`: The component isn't replicated to any clients. Netcode for Entities won't modify the component on clients which don't receive it.
+* `DontSend`: The component isn't replicated to any clients. Unity Netcode won't modify the component on clients which don't receive it.
 * `AllClients`: The component is replicated to all clients.
 * `OnlyPredictedClients`:  The component is only replicated to clients that are predicting the ghost.
 * `OnlyInterpolatedClients`: The component is only replicated to clients that are interpolating the ghost.

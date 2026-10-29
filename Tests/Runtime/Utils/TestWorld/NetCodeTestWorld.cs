@@ -164,6 +164,7 @@ namespace Unity.Netcode.Tests
         NetcodeConfig m_GlobalConfigForTests;
 
         INetworkStreamDriverConstructor m_OldDriverConstructor;
+        int m_OldTargetFrameRate;
 
         public Scene m_EmptyScene;
         public string k_TestSceneName = "TestScene";
@@ -229,14 +230,20 @@ namespace Unity.Netcode.Tests
 #if UNITY_SERVER
             Debug.Log("WARNING: Your editor target is Server, some netcode tests (especially those involving connection) may fail!");
 #endif
+#if !UNITY_ENTITIES_WORLD_LIFETIME_CHANGES
             // Not having a default world means RegisterUnloadOrPlayModeChangeShutdown has not been called which causes memory leaks
             DefaultWorldInitialization.DefaultLazyEditModeInitialize();
+#endif
 #endif
             SetupTestNetcodeAPI(keepExistingNetcodeInstance);
 
             m_OldConfigsList.AddRange(Resources.FindObjectsOfTypeAll<NetcodeConfig>());
             m_OldGlobalConfig = NetcodeConfig.Global;
             m_GlobalConfigForTests = ScriptableObject.CreateInstance<NetcodeConfig>();
+            // Tests keep the legacy partial tick behavior: most of the ECS test suite asserts on partial ticks. Tests for the FullTicksOnly default opt in through SetPartialTickMode.
+            m_GlobalConfigForTests.PartialTickModeSelection = NetcodeConfig.PartialTickMode.PartialTicks;
+            // Tests also keep legacy manual in-game process as some of them depend on this
+            m_GlobalConfigForTests.AutomaticStateReplication = false;
             NetcodeConfig.Global = m_GlobalConfigForTests;
 
             if (m_GlobalConfigForTests != null)
@@ -252,6 +259,8 @@ namespace Unity.Netcode.Tests
 
             m_OldBootstrapAutoConnectPort = ClientServerBootstrap.AutoConnectPort;
             ClientServerBootstrap.AutoConnectPort = 0;
+            // Sleep mode server worlds write Application.targetFrameRate (NetcodeTimeTracker.AdjustTargetFrameRate). It's process wide, so without this a Sleep mode test caps every later play session of the editor.
+            m_OldTargetFrameRate = Application.targetFrameRate;
             m_ElapsedTime = initialElapsedTime;
 #if !UNITY_SERVER || UNITY_EDITOR
             m_ElapsedTimeClient = initialElapsedTime;
@@ -297,6 +306,7 @@ namespace Unity.Netcode.Tests
             m_ClientWorlds = null;
             m_ServerWorlds = null;
             ClientServerBootstrap.AutoConnectPort = m_OldBootstrapAutoConnectPort;
+            Application.targetFrameRate = m_OldTargetFrameRate;
 
             TracingDataAccess.Dispose();
             TracingDataAccess.DisposeProcessedWorldData();
@@ -426,6 +436,7 @@ namespace Unity.Netcode.Tests
             // OrdinalIgnoreCase: asmdefs are being renamed Unity.NetCode -> Unity.Netcode, tolerate both during the migration.
             return sys.Assembly.FullName.StartsWith("Unity.Netcode,", StringComparison.OrdinalIgnoreCase) ||
                 sys.Assembly.FullName.StartsWith("Unity.Entities,", StringComparison.Ordinal) ||
+                sys.Assembly.FullName.StartsWith("UnityEngine.EntitiesModule,", StringComparison.Ordinal) ||
                 sys.Assembly.FullName.StartsWith("Unity.Transforms,", StringComparison.Ordinal) ||
                 sys.Assembly.FullName.StartsWith("Unity.Scenes,", StringComparison.Ordinal) ||
                 sys.Assembly.FullName.StartsWith("Unity.Netcode.Editor,", StringComparison.OrdinalIgnoreCase) ||
@@ -963,6 +974,16 @@ namespace Unity.Netcode.Tests
 
         public void SetPacketDropPercentForWorld(World world, int percent)
         {
+            ModifySimulatorParameters(world, packetDropPercentage: percent);
+        }
+
+        public void SetPacketDelayMsForWorld(World world, int delayMs)
+        {
+            ModifySimulatorParameters(world, packetDelayMs: delayMs);
+        }
+
+        void ModifySimulatorParameters(World world, int? packetDelayMs = null, int? packetDropPercentage = null)
+        {
             // ModifySimulatorStageParameters writes to the driver's pipeline buffers, which RPC and
             // snapshot send/recv jobs hold read handles on. Complete in-flight jobs before mutating to
             // avoid an AtomicSafetyHandle violation.
@@ -979,13 +1000,16 @@ namespace Unity.Netcode.Tests
                 ref var driver = ref driverStore.GetDriverRW(driverId);
                 if (!driver.CurrentSettings.TryGet<SimulatorUtility.Parameters>(out var simParams))
                     continue;
-                simParams.PacketDropPercentage = percent;
+                if (packetDelayMs.HasValue)
+                    simParams.PacketDelayMs = packetDelayMs.Value;
+                if (packetDropPercentage.HasValue)
+                    simParams.PacketDropPercentage = packetDropPercentage.Value;
                 driver.ModifySimulatorStageParameters(simParams);
                 anySimulatorMutated = true;
             }
             if (!anySimulatorMutated)
                 throw new InvalidOperationException(
-                    $"{nameof(SetPacketDropPercentForWorld)}: no driver in '{world.Name}' has a simulator pipeline stage installed. " +
+                    $"No driver in '{world.Name}' has a simulator pipeline stage installed. " +
                     $"Set {nameof(DriverSimulatedDelay)}, {nameof(DriverSimulatedJitter)}, {nameof(DriverSimulatedDrop)}, or {nameof(DriverFuzzFactor)} to a non-zero value before {nameof(CreateWorlds)} so the simulator stage gets installed.");
         }
 
@@ -1219,7 +1243,7 @@ namespace Unity.Netcode.Tests
             var ep = NetworkEndpoint.LoopbackIpv4;
             ep.Port = 7979;
             if (serverListen)
-                Debug.Assert(GetSingletonRW<NetworkStreamDriver>(ServerWorld).ValueRW.Listen(ep), $"[{ServerWorld.Name}] Listen failed during Connect!");
+                Assert.IsTrue(GetSingletonRW<NetworkStreamDriver>(ServerWorld).ValueRW.Listen(ep), $"[{ServerWorld.Name}] Listen failed during Connect!");
             if ((ClientWorlds == null || ClientWorlds.Length == 0) && !ServerWorld.IsHost())
                 throw new InvalidOperationException("If the server isn't a host, there should be other client worlds to connect to!");
             if (ServerWorld.IsHost())
@@ -1299,7 +1323,7 @@ namespace Unity.Netcode.Tests
         {
             var ep = NetworkEndpoint.LoopbackIpv4;
             ep.Port = 7979;
-            Debug.Assert(GetSingletonRW<NetworkStreamDriver>(ServerWorld).ValueRW.Listen(ep), $"[{ServerWorld.Name}] Listen failed during Connect!");
+            Assert.IsTrue(GetSingletonRW<NetworkStreamDriver>(ServerWorld).ValueRW.Listen(ep), $"[{ServerWorld.Name}] Listen failed during Connect!");
         }
 
         public void ConnectSingleClientWorld(int clientIndex, float dt = NetCodeTestWorld.k_defaultDT, int maxSteps = 7, bool failTestIfConnectionFails = true)
@@ -1492,6 +1516,39 @@ namespace Unity.Netcode.Tests
                 em.SetComponentData(entity, rate);
             }
         }
+		
+		
+        /// <summary>Set <see cref="NetcodeConfig.PartialTickModeSelection"/> on the test config. Read when client worlds are created, so call it before CreateWorlds. ECS test worlds default to <see cref="NetcodeConfig.PartialTickMode.PartialTicks"/>, <see cref="SetupGameObjectTest"/> to <see cref="NetcodeConfig.PartialTickMode.FullTicksOnly"/>.</summary>
+        public void SetPartialTickMode(NetcodeConfig.PartialTickMode mode)
+        {
+            Assert.IsNull(ClientWorlds, "PartialTickModeSelection is read when client worlds are created, set it before CreateWorlds");
+            m_GlobalConfigForTests.PartialTickModeSelection = mode;
+        }
+		
+
+        /// <summary>Set <see cref="ClientTickRate.ForcedInputLatencyTicks"/> on every world gathering inputs: all clients, plus the hosts in single world host mode. Same rules as <see cref="SetAlwaysRollbackAllPredictedGhosts"/>.</summary>
+        public void SetForcedInputLatencyTicks(byte value)
+        {
+            foreach (var client in m_ClientWorlds)
+                Set(client);
+            if (OverrideUseSingleWorldHost)
+            {
+                // a host gathers its own inputs and has its own ClientTickRate
+                foreach (var serverWorld in m_ServerWorlds)
+                    Set(serverWorld);
+            }
+
+            void Set(World world)
+            {
+                var em = world.EntityManager;
+                var entity = TryGetSingletonEntity<ClientTickRate>(world);
+                if (entity == Entity.Null)
+                    entity = em.CreateSingleton(NetworkTimeSystem.DefaultClientTickRate);
+                var rate = em.GetComponentData<ClientTickRate>(entity);
+                rate.ForcedInputLatencyTicks = value;
+                em.SetComponentData(entity, rate);
+            }
+        }
 
         public bool TryFindGhostByInstance(World world, GhostInstance ghostId, out Entity entity)
         {
@@ -1653,6 +1710,31 @@ namespace Unity.Netcode.Tests
             Assert.Fail($"TickUntilClientsHaveAllGhosts failed after {maxTicks} ticks! {clientWorld.Name} has {ghostCount.ToFixedString()}!");
         }
 
+        public async Task TickUntilClientsHaveAllGhostsAsync(int maxTicks = 64)
+        {
+            World clientWorld = default;
+            GhostCount ghostCount = default;
+            Assert.IsTrue(ClientWorlds.Length > 0, "Sanity");
+            using var serverGhostInstancesQuery = ServerWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<GhostInstance>());
+            var serverGhostInstanceCount =  serverGhostInstancesQuery.CalculateEntityCount();
+            for (int tickIdx = 0; tickIdx < maxTicks; ++tickIdx)
+            {
+                await TickAsync();
+                for (var worldIdx = 0; worldIdx < ClientWorlds.Length; worldIdx++)
+                {
+                    clientWorld = ClientWorlds[worldIdx];
+                    ghostCount = GetSingleton<GhostCount>(clientWorld);
+                    var clientHasAll = serverGhostInstanceCount != 0 && ghostCount.GhostCountInstantiatedOnClient == serverGhostInstanceCount;
+                    ValidateGhostCount(clientWorld, ghostCount);
+                    if (!clientHasAll)
+                        goto continueContinue;
+                }
+                return;
+                continueContinue:;
+            }
+            Assert.Fail($"TickUntilClientsHaveAllGhosts failed after {maxTicks} ticks! {clientWorld.Name} has {ghostCount.ToFixedString()}!");
+        }
+        
         public static void ValidateGhostCount(World clientWorld, GhostCount ghostCount)
         {
             using var receivedGhostCount = clientWorld.EntityManager.CreateEntityQuery(ComponentType.ReadOnly<GhostInstance>());
@@ -1727,6 +1809,13 @@ namespace Unity.Netcode.Tests
             AddHostTestsToggle(); // calling this here as well in case you open the window after InitializeOnLoad is called, this way there's still a way to manually add that custom button
         }
 
+        // Sets the mode the toggle above flips, for tooling that needs a definite value (the netcode.test CLI commands).
+        internal static void SetUseSingleWorldHost(bool value)
+        {
+            UnityEditor.EditorPrefs.SetBool(k_ForceSingleWorldHostPrefKey, value);
+            UnityEditor.Menu.SetChecked(k_ForceSingleWorldHostMenuPath, value);
+        }
+
         [UnityEditor.InitializeOnLoadMethod]
         public static void SetMenuCheckState()
         {
@@ -1780,7 +1869,7 @@ namespace Unity.Netcode.Tests
         /// </summary>
         /// <returns></returns>
         public async Task SetupGameObjectTest(bool useNormalMainLoop = true, int serverCount = 1, int clientCount = 1, int singleWorldHostCount = 0, bool cleanGeneratedDirectory = true, bool keepExistingNetcodeInstance = false, bool enableConnectionEventWarning = false,
-            params Type[] userSystems)
+            NetcodeConfig.PartialTickMode partialTickMode = NetcodeConfig.PartialTickMode.FullTicksOnly, params Type[] userSystems)
         {
             try
             {
@@ -1813,6 +1902,8 @@ namespace Unity.Netcode.Tests
                 SetupTestNetcodeAPI(keepExistingNetcodeInstance); // Needs to run again since we might have disposed the above worlds, changing the various cached queries
 
                 Bootstrap(NetCodeTestWorld.SystemResolutionMode.NetcodeAndUserSystems, includePresentationSystemsOnClient: false, useNormalMainLoop: useNormalMainLoop, userSystems: userSystems);
+                // GameObject tests run the new project default (no legacy partial tick assertions to preserve, unlike the ECS suite)
+                SetPartialTickMode(partialTickMode);
                 if (serverCount > 0 || clientCount > 0 || singleWorldHostCount > 0)
                 {
                     // Warning: multiple ticks can be called between test setup and the test execution. Test shouldn't rely on the exact number of ticks

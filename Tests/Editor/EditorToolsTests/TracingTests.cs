@@ -1141,65 +1141,6 @@ namespace Tests.Editor
                 "Hiding every Predicted value must hide exactly the system rows; component rows are ignored.");
         }
 
-#if !UNITY_DISABLE_MANAGED_COMPONENTS
-        [Test]
-        public void ComponentsTab_DefaultUnmanagedFilter_ShowsOnlyUnmanagedComponents_AndDisablingRevealsManaged()
-        {
-            Assert.IsTrue(TracingTargetTypes.IsUnmanagedComponentType(typeof(LocalTransform)),
-                "Struct components are unmanaged.");
-            Assert.IsFalse(TracingTargetTypes.IsUnmanagedComponentType(
-                    typeof(TracingManagedComponentFixture.ManagedTracingFixtureComponent)),
-                "Class components are managed.");
-
-            ClickTab("Components");
-            Assert.IsTrue(m_Window.ColumnFilters.IsColumnFilterEnabled(TracingColumnFilters.k_ColumnTracingUnmanaged),
-                "The Unmanaged column filter must ship enabled.");
-            Assert.IsTrue(m_Window.ColumnFilters.IsColumnFilterValueHidden(TracingColumnFilters.k_ColumnTracingUnmanaged,
-                    TracingColumnFilters.k_UnmanagedFilterValueManaged),
-                "The Unmanaged filter must hide managed components by default.");
-
-            var displayed = EnumerateDisplayedTypes(m_Window).ToList();
-            Assert.Greater(displayed.Count, 0, "Expected unmanaged component rows on the Components tab.");
-            foreach (var type in displayed)
-            {
-                Assert.IsTrue(TracingTargetTypes.IsUnmanagedComponentType(type),
-                    $"{type.FullName} is managed; the default Unmanaged filter must hide it.");
-            }
-
-            CollectionAssert.DoesNotContain(displayed, typeof(TracingManagedComponentFixture.ManagedTracingFixtureComponent));
-
-            // Managed components stay reachable behind the filter: they can't be value-traced, but marking one
-            // as required still filters which ghosts are traced.
-            m_Window.ColumnFilters.SetColumnFilterEnabled(TracingColumnFilters.k_ColumnTracingUnmanaged, false);
-            var unfiltered = EnumerateDisplayedTypes(m_Window).ToList();
-            Assert.Greater(unfiltered.Count, displayed.Count,
-                "Disabling the Unmanaged filter must reveal the managed components.");
-            CollectionAssert.Contains(unfiltered, typeof(TracingManagedComponentFixture.ManagedTracingFixtureComponent));
-        }
-
-        [Test]
-        public void ColumnValueFilter_UnmanagedPopup_ListsBothStates_AndIgnoresSystemRows()
-        {
-            ClickTab("All");
-            // Popup values come from the pre-filter entries: both states are listed even while "Managed" rows are hidden.
-            var values = new List<string>();
-            m_Window.CollectUniqueColumnFilterValues(TracingColumnFilters.k_ColumnTracingUnmanaged, values);
-            CollectionAssert.Contains(values, TracingColumnFilters.k_UnmanagedFilterValueUnmanaged);
-            CollectionAssert.Contains(values, TracingColumnFilters.k_UnmanagedFilterValueManaged);
-            CollectionAssert.DoesNotContain(values, TracingColumnFilters.k_ColumnFilterNoValue,
-                "The Unmanaged popup must not list a None entry even while system rows (no unmanaged value) are displayed.");
-
-            // System rows are ignored by the Unmanaged filter: hiding the remaining state hides exactly the component rows.
-            var baseline = GetDisplayedEntryCount(m_Window);
-            var componentRows = CountDisplayedEntriesWithKind(m_Window, "Component");
-            Assert.Greater(componentRows, 0, "Expected unmanaged component rows on the All tab.");
-            Assert.Greater(baseline, componentRows, "Expected system rows on the All tab.");
-            m_Window.ColumnFilters.SetColumnFilterValueHidden(TracingColumnFilters.k_ColumnTracingUnmanaged,
-                TracingColumnFilters.k_UnmanagedFilterValueUnmanaged, true);
-            Assert.AreEqual(baseline - componentRows, GetDisplayedEntryCount(m_Window),
-                "Hiding every Unmanaged value must hide exactly the component rows; system rows are ignored.");
-        }
-#endif
 
         [Test]
         public void ColumnValueFilter_HidingTheColumn_SuspendsTheFilter_AndShowingItReappliesIt()
@@ -1702,12 +1643,3 @@ namespace Tests.Editor.TracingGeneratedNamespaceFixture
 
 // Managed (class) component fixture: listed by the picker, hidden by the default Unmanaged column filter, and
 // never value-captured by tracing. Class components are illegal when managed components are disabled.
-#if !UNITY_DISABLE_MANAGED_COMPONENTS
-namespace Tests.Editor.TracingManagedComponentFixture
-{
-    internal class ManagedTracingFixtureComponent : Unity.Entities.IComponentData
-    {
-        public int Value;
-    }
-}
-#endif

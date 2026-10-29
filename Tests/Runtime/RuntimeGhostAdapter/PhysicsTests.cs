@@ -1,9 +1,13 @@
+#if UNITY_EDITOR && !NETCODE_NDEBUG
+#define NETCODE_DEBUG
+#endif
 // #define TEST_TRACING
 using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Threading;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using NUnit.Framework;
 using Unity.Collections;
@@ -132,6 +136,7 @@ namespace Unity.Netcode.Tests
         static NetworkTick s_TickStartSimulate;
 
         bool m_OldDeterminismValue;
+        SimulationMode m_OldSimulationMode;
 
         NetCodeTestWorld TestWorld;
 
@@ -198,6 +203,7 @@ namespace Unity.Netcode.Tests
 
             SanityCheck(TestWorld);
 
+            m_OldSimulationMode = Physics.simulationMode;
             Physics.simulationMode = SimulationMode.Script;
 
             m_ClientScene = SceneManager.CreateScene("clientScene", new CreateSceneParameters(LocalPhysicsMode.Physics3D));
@@ -229,6 +235,7 @@ namespace Unity.Netcode.Tests
 
             void SetupPrefab(PredictionCallbackHelper prefab)
             {
+                prefab.gameObject.AddComponent<Rigidbody>();
                 prefab.gameObject.AddComponent<GhostRigidbody>();
                 prefab.gameObject.AddComponent<BoxCollider>();
                 var rb = prefab.GetComponent<Rigidbody>();
@@ -260,6 +267,7 @@ namespace Unity.Netcode.Tests
             TestWorld = null;
 
             GameObjectPhysicsSimulateSystem.GetPhysicsSceneCallback = null;
+            Physics.simulationMode = m_OldSimulationMode;
         }
 
         // A plane with a big cube obstacle, rotated so to have a sort of pyramid in the middle
@@ -853,6 +861,87 @@ namespace Unity.Netcode.Tests
             Assert.That(updateCount[clientLowRate], Is.LessThan(updateCount[client]), "sanity check failed, low rate didn't run as expected");
             Assert.That(updateCount[clientLowRate], Is.GreaterThan(0), "sanity check failed, low rate didn't run as expected");
             Assert.That(updateCount[client], Is.GreaterThan(0), "sanity check failed, client at normal rate didn't run as expected");
+        }
+    }
+
+    internal class GhostRigidbodyRunModeTests
+    {
+        internal enum GhostRigidbodyKind
+        {
+            None,
+            Interpolated,
+            Predicted,
+        }
+
+        [Test(Description = "Netcode steps GameObject physics, and holds Physics.simulationMode, for every run mode except UserControlled, whatever GhostRigidbody ghosts exist, and hands the mode back once it shuts down.")]
+        public async Task PhysicsRunMode_GhostRigidbodies_RunsPerModeAndRestoresSimulationMode(
+            [Values(PhysicGroupRunMode.AlwaysRun, PhysicGroupRunMode.InheritOrAuto, PhysicGroupRunMode.UserControlled)] PhysicGroupRunMode runMode,
+            [Values] GhostRigidbodyKind ghostRigidbodies)
+        {
+            var simulationModeBefore = Physics.simulationMode;
+            Physics.simulationMode = SimulationMode.FixedUpdate;
+            try
+            {
+                await using (var testWorld = new NetCodeTestWorld())
+                {
+                    // The test world installs its own NetcodeConfig.Global.
+                    NetcodeConfig.Global.PhysicsRunMode = runMode;
+                    await testWorld.SetupGameObjectTest();
+                    var worlds = new List<World> { testWorld.ServerWorld };
+                    worlds.AddRange(testWorld.ClientWorlds);
+
+                    GhostObject prefab = null;
+                    if (ghostRigidbodies != GhostRigidbodyKind.None)
+                    {
+                        prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("RunModeRigidbody", autoRegister: false).GetComponent<GhostObject>();
+                        prefab.SupportedGhostModes = ghostRigidbodies == GhostRigidbodyKind.Predicted ? GhostModeMask.Predicted : GhostModeMask.Interpolated;
+                        prefab.gameObject.AddComponent<Rigidbody>().isKinematic = true;
+                        prefab.gameObject.AddComponent<GhostRigidbody>();
+                        Netcode.RegisterPrefab(prefab.gameObject);
+                    }
+
+                    await testWorld.ConnectAsync(enableGhostReplication: true);
+                    await testWorld.TickMultipleAsync(32);
+                    AssertRunsPerMode(worlds, runMode, "before ghosts spawned");
+#if NETCODE_DEBUG
+                    if (runMode == PhysicGroupRunMode.UserControlled && prefab)
+                    {
+                        foreach (var world in worlds)
+                            LogAssert.Expect(LogType.Error, new Regex($@"^\[{Regex.Escape(world.Name)}\] \[Predicted GameObject Physics\] PhysicGroupRunMode\.UserControlled is set, but GhostRigidbody ghosts exist"));
+                    }
+#endif
+                    var serverGo = prefab ? GameObject.Instantiate(prefab.gameObject) : null;
+                    await testWorld.TickMultipleAsync(8);
+                    AssertRunsPerMode(worlds, runMode, "with ghosts spawned");
+
+                    if (serverGo)
+                    {
+                        GameObject.Destroy(serverGo);
+                        await testWorld.TickMultipleAsync(8);
+                        AssertRunsPerMode(worlds, runMode, "after the ghosts despawned");
+                    }
+                }
+
+                Assert.AreEqual(SimulationMode.FixedUpdate, Physics.simulationMode, "Physics.simulationMode must be restored once netcode shuts down");
+            }
+            finally
+            {
+                Physics.simulationMode = simulationModeBefore;
+            }
+        }
+
+        /// <summary>
+        /// Asserts that each world steps GameObject physics unless <paramref name="runMode"/> is <see cref="PhysicGroupRunMode.UserControlled"/>, holding <see cref="Physics.simulationMode"/> while it does.
+        /// </summary>
+        /// <param name="worlds">The server (or host) world, followed by the client worlds.</param>
+        /// <param name="runMode">The project-wide run mode.</param>
+        /// <param name="context">Describes the test step, for failure messages.</param>
+        static void AssertRunsPerMode(List<World> worlds, PhysicGroupRunMode runMode, string context)
+        {
+            var shouldRun = runMode != PhysicGroupRunMode.UserControlled;
+            foreach (var world in worlds)
+                Assert.AreEqual(shouldRun, world.GetExistingSystemManaged<GameObjectPhysicsRunModeSystem>().ShouldRun, $"[{world.Name}] GameObject physics running {context}");
+            Assert.AreEqual(shouldRun ? SimulationMode.Script : SimulationMode.FixedUpdate, Physics.simulationMode, $"Physics.simulationMode {context}");
         }
     }
 }

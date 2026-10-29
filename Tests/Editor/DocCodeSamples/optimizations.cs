@@ -93,7 +93,6 @@ namespace DocumentationCodeSamples
                     rpcData.Deserialize(ref parameters.Reader, parameters.DeserializerState, ref rpcData);
 
                 parameters.CommandBuffer.AddComponent(parameters.JobIndex, parameters.Connection, new PlayerStateComponentData());
-                parameters.CommandBuffer.AddComponent(parameters.JobIndex, parameters.Connection, default(NetworkStreamInGame));
                 parameters.CommandBuffer.AddComponent(parameters.JobIndex, parameters.Connection, default(GhostConnectionPosition)); // <-- Here.
             }
             #endregion

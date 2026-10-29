@@ -2,7 +2,7 @@
 
 Choose how the authoritative server and connected clients are arranged to suit your game's hosting, latency, and scaling needs.
 
-Netcode for Entities uses a server-authoritative model with client-side prediction, so every session has one authoritative server and one or more clients. The network topology determines where that server runs: on dedicated hardware that clients connect to remotely, or on one of the players' own machines that also acts as a client.
+Unity Netcode uses a server-authoritative model with client-side prediction, so every session has one authoritative server and one or more clients. The network topology determines where that server runs: on dedicated hardware that clients connect to remotely, or on one of the players' own machines that also acts as a client.
 
 Your choice of topology affects hosting cost, the level of trust you place in the host, and how easily you can move to a dedicated server later. Review the following topics to compare the available options and decide which one fits your game.
 

@@ -227,6 +227,9 @@ namespace Unity
         public struct GhostComponentRef<T>
         {
         }
+        public struct GhostInput<T>
+        {
+        }
     }
     namespace Entities
     {

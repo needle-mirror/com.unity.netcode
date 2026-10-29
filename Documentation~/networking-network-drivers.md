@@ -1,8 +1,8 @@
-# Netcode for Entities multi-driver architecture
+# Unity Netcode multi-driver architecture
 
-Netcode for Entities has a multi-driver architecture, allowing you to use multiple [`NetworkDriver`s](xref:Unity.Networking.Transport.NetworkDriver), stored in the [`NetworkDriverStore`](xref:Unity.Netcode.NetworkDriverStore), at the same time.
+Unity Netcode has a multi-driver architecture, allowing you to use multiple [`NetworkDriver`s](xref:Unity.Networking.Transport.NetworkDriver), stored in the [`NetworkDriverStore`](xref:Unity.Netcode.NetworkDriverStore), at the same time.
 
-`NetworkDriver` configuration is designed to be customizable and is implemented using a delegate/strategy pattern. Netcode for Entities provides a [default strategy implementation](#default-driver-setup) that can be changed by creating your own custom strategy class that implements the [`INetworkStreamDriverConstructor`](xref:Unity.Netcode.INetworkStreamDriverConstructor) interface.
+`NetworkDriver` configuration is designed to be customizable and is implemented using a delegate/strategy pattern. Unity Netcode provides a [default strategy implementation](#default-driver-setup) that can be changed by creating your own custom strategy class that implements the [`INetworkStreamDriverConstructor`](xref:Unity.Netcode.INetworkStreamDriverConstructor) interface.
 
 The most common use cases for implementing a custom initialization strategy, or [resetting the `NetworkDriverStore`](#reset-the-networkdriverstore-setup), are usually:
 
@@ -18,14 +18,14 @@ The most common use cases for implementing a custom initialization strategy, or 
 
 The [`NetworkDriverStore`](xref:Unity.Netcode.NetworkDriverStore) struct stores `NetworkDriver` instances and, by default, is automatically configured by [`NetworkStreamReceiveSystem`](xref:Unity.Netcode.NetworkStreamReceiveSystem) at world creation time.
 
-`NetworkDriverStore` allows up to three drivers to be used, each using a different [`INetworkInterface`](xref:Unity.Networking.Transport.INetworkInterface). While it's possible to listen or connect to different addresses at the same time, the `NetworkDriverStore` interface limits the options to the most common use cases that Netcode for Entities is designed for:
+`NetworkDriverStore` allows up to three drivers to be used, each using a different [`INetworkInterface`](xref:Unity.Networking.Transport.INetworkInterface). While it's possible to listen or connect to different addresses at the same time, the `NetworkDriverStore` interface limits the options to the most common use cases that Unity Netcode is designed for:
 
 - The server can listen from multiple `NetworkDriver`s, commonly listening to the same server port.
 - The client is primarily designed to use only a single `NetworkDriver` and connection.
 
 ## Default driver setup
 
-Netcode for Entities provides a default `NetworkDriver` setup, implemented by the [`IPCAndSocketDriverConstructor`](xref:Unity.Netcode.IPCAndSocketDriverConstructor). The driver setup is different for each world type and depends on the [PlayMode Tool](testing/playmode-tool.md) settings.
+Unity Netcode provides a default `NetworkDriver` setup, implemented by the [`IPCAndSocketDriverConstructor`](xref:Unity.Netcode.IPCAndSocketDriverConstructor). The driver setup is different for each world type and depends on the [PlayMode Tool](testing/playmode-tool.md) settings.
 
 ### Default server configuration
 
@@ -50,7 +50,7 @@ When a game runs in Client/Server mode, the client can connect to the local serv
 
 #### Self-hosting scenario
 
-When the Network Emulator is turned off, Netcode for Entities assumes a self-hosting scenario and the `IPCNetworkInteface` is used
+When the Network Emulator is turned off, Unity Netcode assumes a self-hosting scenario and the `IPCNetworkInteface` is used
 to connect to the server. When using this interface, the client optimizes its prediction loop to ensure that:
 
 - At most one prediction tick is done every frame.
@@ -58,7 +58,7 @@ to connect to the server. When using this interface, the client optimizes its pr
 
 #### Client connection emulation
 
-When the Network Emulator is turned on, Netcode for Entities sets up the client driver to use the `WebsocketNetworkInterface`, to simulate a client
+When the Network Emulator is turned on, Unity Netcode sets up the client driver to use the `WebsocketNetworkInterface`, to simulate a client
 connecting to a remote server (even though the server is locally located on the same machine). This modality is used mostly for testing
 network conditions.
 
@@ -66,7 +66,7 @@ network conditions.
 
 You can customize how the `NetworkDriverStore` is set up at world creation by creating a class implementing the `INetworkStreamDriverConstructor`.
 
-The `DefaultDriverBuilder` class provides a set of utility methods that can be used to help create and initialize the drivers required by Netcode for Entities.
+The `DefaultDriverBuilder` class provides a set of utility methods that can be used to help create and initialize the drivers required by Unity Netcode.
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/networking-network-drivers.cs#CustomerDriverConstructor)]
 

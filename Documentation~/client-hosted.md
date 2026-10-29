@@ -4,7 +4,7 @@ Run the server on one player's machine, which acts as both the host and a client
 
 In a client-hosted topology, one player's process owns the authoritative server simulation and also renders that player as a local client. Other players connect to the host remotely, as they would to a dedicated server. This removes the need to provision and pay for dedicated server hardware, at the cost of placing the authoritative simulation on a player-controlled machine.
 
-Netcode for Entities supports two client-hosted setups that differ in how the host runs its client and server logic. Binary-worlds host mode keeps a full client world and a full server world in the host's process, while single-world host mode combines both roles into one world to reduce CPU and memory overhead. Review the following topics to compare the two and choose the setup that fits your game.
+Unity Netcode supports two client-hosted setups that differ in how the host runs its client and server logic. Binary-worlds host mode keeps a full client world and a full server world in the host's process, while single-world host mode combines both roles into one world to reduce CPU and memory overhead. Review the following topics to compare the two and choose the setup that fits your game.
 
 | **Topic**                                       | **Description**                                                                                                                                              |
 | :---------------------------------------------- | :----------------------------------------------------------------------------------------------------------------------------------------------------------- |

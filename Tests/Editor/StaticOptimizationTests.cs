@@ -79,7 +79,7 @@ namespace Unity.Netcode.Tests
             testWorld.GoInGame();
 
             // Let the game run for a bit so the ghosts are spawned on the client
-            for (int i = 0; i < 16; ++i)
+            for (int i = 0; i < 17; ++i)
                 testWorld.Tick();
         }
         [Test]

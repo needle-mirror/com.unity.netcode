@@ -2,7 +2,7 @@
 
 Use remote procedure calls (RPCs) to communicate high-level game flow events and send one-off, non-predicted commands from the client to the server. A job on the sending side can issue RPCs, and the RPCs then execute on a job on the receiving side. This limits what you can do in an RPC, such as what data you can read and modify, and what calls you're allowed to make from the engine. For more information on the job system, refer to the Unity User Manual documentation on the [C# Job System](https://docs.unity3d.com/Manual/JobSystem.html).
 
-To make the system a bit more flexible in the Netcode for Entities context, you can create an entity that contains specific Netcode components such as [`SendRpcCommandRequest`](xref:Unity.Netcode.SendRpcCommandRequest) and [`ReceiveRpcCommandRequest`](xref:Unity.Netcode.ReceiveRpcCommandRequest), which this page outlines.
+To make the system a bit more flexible in the Unity Netcode context, you can create an entity that contains specific Netcode components such as [`SendRpcCommandRequest`](xref:Unity.Netcode.SendRpcCommandRequest) and [`ReceiveRpcCommandRequest`](xref:Unity.Netcode.ReceiveRpcCommandRequest), which this page outlines.
 
 ## Comparing ghosts and RPCs
 
@@ -36,7 +36,7 @@ Use RPCs to:
 
 ## Extend `IRpcCommand`
 
-To use RPCs in Netcode for Entities, create a command by extending the [`IRpcCommand`](xref:Unity.Netcode.IRpcCommand):
+To use RPCs in Unity Netcode, create a command by extending the [`IRpcCommand`](xref:Unity.Netcode.IRpcCommand):
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/rpcs.cs#DefineRPC)]
 

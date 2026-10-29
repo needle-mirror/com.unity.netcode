@@ -17,7 +17,7 @@ Snapshots have a minimum send size to ensure that they're not sent unless at lea
 
 ## Reduce snapshot history size
 
-By default, Netcode for Entities stores up to 32 snapshot history buffer entries for each connection and ghost chunk pair, as defined by `GhostSystemConstants.SnapshotHistorySize:32`. This allows future snapshots to [delta-compress](compression.md) newer `GhostField` values against the latest acked of these 32 previously-sent snapshots. The `const` value of 32 is best suited for ghosts sending at very high rates (such as 60Hz), providing roughly 500ms worth of history.
+By default, Unity Netcode stores up to 32 snapshot history buffer entries for each connection and ghost chunk pair, as defined by `GhostSystemConstants.SnapshotHistorySize:32`. This allows future snapshots to [delta-compress](compression.md) newer `GhostField` values against the latest acked of these 32 previously-sent snapshots. The `const` value of 32 is best suited for ghosts sending at very high rates (such as 60Hz), providing roughly 500ms worth of history.
 
 However, for MMO-scale games (where `MaxSendRate`s are often significantly lower), smaller snapshot history sizes may be preferable. Reducing the history size lowers memory consumption on both the server (per-connection, per-chunk baseline storage) and the client (the per-ghost received-snapshot ring buffer), which is especially valuable when you have large numbers of static or low-frequency ghosts. The trade-off is weaker delta-compression: with fewer stored baselines, the server is more likely to have overwritten an acked baseline slot before the client's ack arrives (at high round-trip-times or high send rates), which forces larger, less-compressed snapshots.
 

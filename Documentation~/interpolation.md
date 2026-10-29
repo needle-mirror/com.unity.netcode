@@ -8,13 +8,13 @@ This page is about ghosts in interpolated mode. Jitter affects predicted ghosts 
 
 ## Interpolation
 
-Interpolation is the estimation of likely data points within the range of a known set of data points. In Netcode for Entities, interpolation specifically refers to the process of smoothly transitioning between two or more known values received in [snapshots](ghost-snapshots.md#snapshots) using linear interpolation, [waypoint pathing](#waypoint-pathing), and [buffered interpolation](#buffered-interpolation).
+Interpolation is the estimation of likely data points within the range of a known set of data points. In Unity Netcode, interpolation specifically refers to the process of smoothly transitioning between two or more known values received in [snapshots](ghost-snapshots.md#snapshots) using linear interpolation, [waypoint pathing](#waypoint-pathing), and [buffered interpolation](#buffered-interpolation).
 
 If the client renders at the same rate as the simulation rate, then the client is always rendering uninterpolated (but still buffered) snapshots.
 
 ### Waypoint pathing
 
-Waypoint pathing is specific form of movement (playback) where an entity linearly interpolates between nodes `A`, `B`, and `C` by traveling first from `A` to `B`, then from `B` to `C`. In Netcode for Entities, each waypoint node is a received snapshot. The more snapshots received, the more accurate the interpolated ghost playback is. This is set using [`ClientTickRate.InterpolationTimeMS`](xref:Unity.Netcode.ClientTickRate.InterpolationTimeMS), which defines how large the [interpolation buffer](#buffered-interpolation) should be.
+Waypoint pathing is specific form of movement (playback) where an entity linearly interpolates between nodes `A`, `B`, and `C` by traveling first from `A` to `B`, then from `B` to `C`. In Unity Netcode, each waypoint node is a received snapshot. The more snapshots received, the more accurate the interpolated ghost playback is. This is set using [`ClientTickRate.InterpolationTimeMS`](xref:Unity.Netcode.ClientTickRate.InterpolationTimeMS), which defines how large the [interpolation buffer](#buffered-interpolation) should be.
 
 ### Buffered interpolation
 
@@ -22,11 +22,11 @@ Buffered interpolation involves intentionally delaying ticks to allow snapshots 
 
 ## Extrapolation
 
-Extrapolation is the estimation of likely data points outside the range of a known set of data points. In Netcode for Entities, extrapolation is effectively an unclamped interpolation. If the destination snapshot value isn't received in time, extrapolation causes the value to continue in the same direction, at the same rate.
+Extrapolation is the estimation of likely data points outside the range of a known set of data points. In Unity Netcode, extrapolation is effectively an unclamped interpolation. If the destination snapshot value isn't received in time, extrapolation causes the value to continue in the same direction, at the same rate.
 
 Extrapolation is a basic form of estimation, and is often wrong, but can be preferable to having no estimation at all. Note that extrapolation still has a limit and doesn't continue forever. By default, extrapolation is limited to 20 ticks (which, at the default simulation rate of 60 Hz, is roughly a third of a second). You can adjust this limit using the [`ClientTickRate.MaxExtrapolationTimeSimTicks`](xref:Unity.Netcode.ClientTickRate.MaxExtrapolationTimeSimTicks) property.
 
-The term dead reckoning is also used in a similar context as extrapolation, but can also mean using more complex logic to guess a trajectory. Netcode for Entities doesn't use dead reckoning.
+The term dead reckoning is also used in a similar context as extrapolation, but can also mean using more complex logic to guess a trajectory. Unity Netcode doesn't use dead reckoning.
 
 >[!NOTE]
 >Extrapolation is not the same as [client prediction](intro-to-prediction.md). Extrapolation is a simple linear mathematical operation that's applied to interpolated ghosts when snapshot data hasn't arrived by the current `interpolationTime`, whereas client prediction involves complex simulation of gameplay code that adjusts to the client's latency to try and mirror the server's own gameplay simulation. In other words, an interpolated ghost can be extrapolated, but not a predicted ghost. Extrapolation and prediction run on different [timelines](#timelines).
@@ -72,4 +72,4 @@ When `InterpolationTickFraction` is 1.0f, the client is at the target tick. If t
 * [Spawn and pre-spawn ghosts](ghost-spawning.md)
 * [Physics](physics.md#interpolated-ghosts)
 * [Time synchronization](time-synchronization.md)
-* [Prediction smoothing](prediction-smoothing.md)
+* [Prediction error smoothing](prediction-smoothing.md)

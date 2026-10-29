@@ -1,6 +1,6 @@
-# What's new in Netcode for Entities 1.0
+# What's new in Unity Netcode 1.0
 
-This is a summary of the changes present in Netcode For Entities version 1.0.
+This is a summary of the changes present in Netcode for Entities version 1.0.
 
 For a full list of changes, refer to the [Changelog](xref:changelog). For information about upgrading to version 1.0, refer to [Upgrading from Entities 0.51 to 1.0](https://docs.unity3d.com/Packages/com.unity.netcode@1.12/manual/upgrade-guide.html) in the version 1.12 documentation.
 

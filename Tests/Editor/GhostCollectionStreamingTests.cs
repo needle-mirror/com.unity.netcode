@@ -84,7 +84,7 @@ namespace Unity.Netcode.Tests
 
                 testWorld.BakeGhostCollection(testWorld.ClientWorlds[0]);
                 onDemandSystem.IsLoading = false;
-                for (int i = 0; i < 5; ++i)
+                for (int i = 0; i < 7; ++i)
                     testWorld.Tick();
                 // Validate that the ghost was deleted on the client
                 Assert.AreEqual(8, ghostCount.GhostCountOnServer);

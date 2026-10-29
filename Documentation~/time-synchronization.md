@@ -39,7 +39,7 @@ configure how the system estimate both prediction tick and interpolation delay.
 It is possible to further customize the client times calculation. Please read the [ClientTickRate](xref:Unity.Netcode.ClientTickRate) documentation for more in depth information.
 
 ## Retrieving timing information in your application
-Netcode for Entities provide a [NetworkTime](xref:Unity.Netcode.NetcodeTime.NetworkTime) singleton
+Unity Netcode provide a [NetworkTime](xref:Unity.Netcode.NetcodeTime.NetworkTime) singleton
 that should be used to retrieve the current simulated/predicted server tick, interpolated tick and other time related properties.
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/time-synchronization.cs#GetTime)]

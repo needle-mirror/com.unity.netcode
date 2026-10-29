@@ -1236,7 +1236,7 @@ namespace Unity.Netcode.Tests
 
             testWorld.Connect(1f / 240f, 64);
             testWorld.GoInGame();
-            for (int i = 0; i < 4; ++i)
+            for (int i = 0; i < 5; ++i)
                 testWorld.Tick(fullDt);
 
             clientEnt = testWorld.TryGetSingletonEntity<GhostOwner>(testWorld.ClientWorlds[0]);
@@ -1794,10 +1794,11 @@ namespace Unity.Netcode.Tests
 
         [Test]
         [DisableSingleWorldHostTest]
-        public void NetworkTimeSingleton_CorrectValuesInsidePredictionLoop([Values] bool alwaysRollbackAllGhosts)
+        public void NetworkTimeSingleton_CorrectValuesInsidePredictionLoop([Values] bool alwaysRollbackAllGhosts, [Values] NetcodeConfig.PartialTickMode partialTickMode)
         {
             using var testWorld = new NetCodeTestWorld();
-            testWorld.Bootstrap(true, typeof(AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem), typeof(AssertNetworkTimeSingletonValuesCorrectAfterPredictionLoopSystem));
+            testWorld.Bootstrap(true, typeof(AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem), typeof(AssertNetworkTimeSingletonValuesCorrectAfterPredictionLoopSystem),
+                typeof(BeforePredictionSystem), typeof(AfterPredictionSystem));
             testWorld.DriverSimulatedDelay = 40;
             testWorld.DriverSimulatedJitter = 20;
             testWorld.DriverSimulatedDrop = 20; // Interval, so 5%, or every 20th packet.
@@ -1805,6 +1806,7 @@ namespace Unity.Netcode.Tests
             var ghostConfig = ghostGameObject.AddComponent<GhostAuthoringComponent>();
             ghostConfig.DefaultGhostMode = GhostMode.Predicted;
             Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
+            testWorld.SetPartialTickMode(partialTickMode);
             testWorld.CreateWorlds(true, 1);
             testWorld.SetAlwaysRollbackAllPredictedGhosts(alwaysRollbackAllGhosts);
             const float FrameTime = 1.0f / 60.0f;
@@ -1814,8 +1816,35 @@ namespace Unity.Netcode.Tests
             var serverEnt = testWorld.SpawnOnServer(ghostGameObject);
             Assert.AreNotEqual(Entity.Null, serverEnt);
 
+            // the loop mutates ServerTick/ServerTickFraction and must put the frame's own values back, whether or not it ran a trailing partial tick
+            var clientWorld = testWorld.ClientWorlds[0];
+            NetworkTime frameTime = default;
+            int partialTickFrames = 0;
+            int offFrames = 0;
+            clientWorld.GetExistingSystemManaged<BeforePredictionSystem>().OnUpdateCallback += world =>
+            {
+                frameTime = testWorld.GetSingleton<NetworkTime>(world);
+                AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem.NewFullTickThisFrame = false;
+            };
+            clientWorld.GetExistingSystemManaged<AfterPredictionSystem>().OnUpdateCallback += world =>
+            {
+                var networkTime = testWorld.GetSingleton<NetworkTime>(world);
+                Assert.AreEqual(frameTime.ServerTick, networkTime.ServerTick, "ServerTick should be restored after the prediction loop");
+                Assert.AreEqual(frameTime.ServerTickFraction, networkTime.ServerTickFraction, "ServerTickFraction should be restored after the prediction loop");
+                if (networkTime.IsPartialTick)
+                    partialTickFrames++;
+                // IsOffFrame is set in UpdateNetworkTimeSystem, before the frame's snapshots are processed, so it only knows about new full ticks, not rollbacks
+                if (partialTickMode == NetcodeConfig.PartialTickMode.PartialTicks)
+                    Assert.IsFalse(frameTime.IsOffFrame, "IsOffFrame: every frame runs a tick with partial ticks");
+                else if (frameTime.IsOffFrame)
+                {
+                    Assert.IsFalse(AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem.NewFullTickThisFrame, "IsOffFrame: an off frame must not predict a new full tick");
+                    offFrames++;
+                }
+            };
+
             // Tick for a while, using an extremely wobbly client step.
-            AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem.Reset();
+            AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem.Reset(partialTickMode);
             var rand = Unity.Mathematics.Random.CreateFromIndex(10350135);
             for (int i = 0; i < 100; i++)
             {
@@ -1823,12 +1852,157 @@ namespace Unity.Netcode.Tests
             }
 
             AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem.Validate();
+            Assert.That(partialTickFrames, Is.GreaterThan(0), "test setup issue: no frame ended between two ticks, so partial tick handling wasn't exercised");
+            if (partialTickMode == NetcodeConfig.PartialTickMode.FullTicksOnly)
+                Assert.That(offFrames, Is.GreaterThan(0), "test setup issue: no off frame happened, so IsOffFrame wasn't exercised");
+        }
+
+        [Test]
+        public void PredictionLoop_FullTicksOnly_BigFrameRunsEveryNewFullTick()
+        {
+            // AlwaysRun and no ghosts: no snapshot rollback tick seeds the loop, so a frame's applied ticks are only the last full tick and the target.
+            // That's the path deciding a frame has nothing new to run, and it must still run every tick of a frame that spans several.
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(true, typeof(BeforePredictionSystem), typeof(UpdateInPredictionSystem), typeof(AfterPredictionSystem));
+            testWorld.SetPartialTickMode(NetcodeConfig.PartialTickMode.FullTicksOnly);
+            testWorld.CreateWorlds(true, 1);
+            var clientWorld = testWorld.ClientWorlds[0];
+            var tickRateEntity = testWorld.TryGetSingletonEntity<ClientTickRate>(clientWorld);
+            if (tickRateEntity == Entity.Null)
+                tickRateEntity = clientWorld.EntityManager.CreateSingleton(NetworkTimeSystem.DefaultClientTickRate);
+            var clientTickRate = clientWorld.EntityManager.GetComponentData<ClientTickRate>(tickRateEntity);
+            clientTickRate.PredictionLoopUpdateMode = PredictionLoopUpdateMode.AlwaysRun;
+            clientWorld.EntityManager.SetComponentData(tickRateEntity, clientTickRate);
+            const float FrameTime = 1f / 60f;
+            testWorld.Connect(FrameTime);
+            testWorld.GoInGame();
+            // steady state first: the loop's first run only seeds its last full tick
+            for (int i = 0; i < 32; ++i)
+                testWorld.Tick(FrameTime);
+
+            NetworkTime frameTime = default;
+            var lastTarget = NetworkTick.Invalid;
+            var lastNewFullTick = NetworkTick.Invalid;
+            int newFullTicks = 0;
+            int loopIterations = 0;
+            bool finalOnLastFullTick = false;
+            clientWorld.GetExistingSystemManaged<BeforePredictionSystem>().OnUpdateCallback += world =>
+            {
+                frameTime = testWorld.GetSingleton<NetworkTime>(world);
+                newFullTicks = 0;
+                loopIterations = 0;
+                lastNewFullTick = NetworkTick.Invalid;
+                finalOnLastFullTick = false;
+            };
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world =>
+            {
+                var networkTime = testWorld.GetSingleton<NetworkTime>(world);
+                loopIterations++;
+                Assert.IsFalse(networkTime.IsPartialTick, "FullTicksOnly runs no partial tick");
+                if (!networkTime.IsFirstTimeFullyPredictingTick)
+                    return;
+                newFullTicks += networkTime.SimulationStepBatchSize;
+                lastNewFullTick = networkTime.ServerTick;
+                finalOnLastFullTick = networkTime.IsFinalPredictionTick;
+            };
+            clientWorld.GetExistingSystemManaged<AfterPredictionSystem>().OnUpdateCallback += world =>
+            {
+                var target = frameTime.ServerTick;
+                if (frameTime.IsPartialTick)
+                    target.Decrement();
+                if (lastTarget.IsValid)
+                {
+                    var expected = target.TicksSince(lastTarget);
+                    Assert.AreEqual(expected, newFullTicks, "every full tick between the previous frame's target and this frame's target runs once as a first time tick");
+                    Assert.AreEqual(expected == 0, frameTime.IsOffFrame, "no rollbacks in this test, so IsOffFrame is exactly 'no new full tick this frame'");
+                    if (expected == 0)
+                        Assert.AreEqual(0, loopIterations, "nothing new to predict, the loop must not run");
+                    else
+                    {
+                        Assert.AreEqual(target, lastNewFullTick, "the last new full tick is the frame's target");
+                        Assert.IsTrue(finalOnLastFullTick, "the frame's target is the final prediction tick");
+                    }
+                }
+                lastTarget = target;
+            };
+
+            for (int i = 0; i < 8; ++i)
+                testWorld.Tick(FrameTime);
+            // several ticks in one frame, still under the in-process clamp of MaxSimulationStepsPerFrame * MaxSimulationStepBatchSize ticks
+            testWorld.Tick(3.5f * FrameTime);
+            Assert.That(newFullTicks, Is.GreaterThanOrEqualTo(2), "test setup issue: the big frame didn't produce multiple new full ticks");
+            for (int i = 0; i < 8; ++i)
+                testWorld.Tick(FrameTime);
+        }
+
+        [Test]
+        public void IsOffFrame_FullTicksOnly_ResetsOnReconnect()
+        {
+            // IsOffFrame compares the frame's target tick with the last target the loop ran. A reconnect's first target can be lower than that when the new connection
+            // measures a lower RTT, so the comparison has to start over with the connection, or the first new tick predicted after reconnecting runs on a frame flagged as off.
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.DriverSimulatedDelay = 200; // ms each way: the first connection predicts ~26 ticks ahead, still under MaxPredictAheadTimeMS. The reconnect itself costs ~15 ticks.
+            testWorld.Bootstrap(true, typeof(BeforePredictionSystem), typeof(UpdateInPredictionSystem), typeof(AfterPredictionSystem));
+            testWorld.SetPartialTickMode(NetcodeConfig.PartialTickMode.FullTicksOnly);
+            testWorld.CreateWorlds(true, 1);
+            var clientWorld = testWorld.ClientWorlds[0];
+            var tickRateEntity = testWorld.TryGetSingletonEntity<ClientTickRate>(clientWorld);
+            if (tickRateEntity == Entity.Null)
+                tickRateEntity = clientWorld.EntityManager.CreateSingleton(NetworkTimeSystem.DefaultClientTickRate);
+            var clientTickRate = clientWorld.EntityManager.GetComponentData<ClientTickRate>(tickRateEntity);
+            clientTickRate.PredictionLoopUpdateMode = PredictionLoopUpdateMode.AlwaysRun; // no ghosts needed for the loop to run
+            clientWorld.EntityManager.SetComponentData(tickRateEntity, clientTickRate);
+            const float FrameTime = 1f / 60f;
+            testWorld.Connect(FrameTime, maxSteps: 128);
+            testWorld.GoInGame();
+            for (int i = 0; i < 64; ++i)
+                testWorld.Tick(FrameTime);
+            var lastTargetOnFirstConnection = testWorld.GetNetworkTime(clientWorld).ServerTick;
+
+            var connectionEntity = testWorld.TryGetSingletonEntity<NetworkStreamConnection>(clientWorld);
+            clientWorld.EntityManager.AddComponentData(connectionEntity, new NetworkStreamRequestDisconnect());
+            for (int i = 0; i < 8 && testWorld.GetNetworkTime(clientWorld).ServerTick.IsValid; ++i)
+                testWorld.Tick(FrameTime);
+            Assert.IsFalse(testWorld.GetNetworkTime(clientWorld).ServerTick.IsValid, "test setup issue: the client should have lost its server time");
+            testWorld.SetPacketDelayMsForWorld(clientWorld, 0); // the new connection measures a much lower RTT, so it predicts less far ahead
+
+            NetworkTime frameTime = default;
+            bool newFullTickThisFrame = false;
+            int framesWithNewFullTick = 0;
+            var firstTargetAfterReconnect = NetworkTick.Invalid;
+            clientWorld.GetExistingSystemManaged<BeforePredictionSystem>().OnUpdateCallback += world =>
+            {
+                frameTime = testWorld.GetSingleton<NetworkTime>(world);
+                newFullTickThisFrame = false;
+                if (!firstTargetAfterReconnect.IsValid)
+                    firstTargetAfterReconnect = frameTime.ServerTick;
+            };
+            clientWorld.GetExistingSystemManaged<UpdateInPredictionSystem>().OnUpdateCallback += world =>
+            {
+                if (testWorld.GetSingleton<NetworkTime>(world).IsFirstTimeFullyPredictingTick)
+                    newFullTickThisFrame = true;
+            };
+            clientWorld.GetExistingSystemManaged<AfterPredictionSystem>().OnUpdateCallback += world =>
+            {
+                if (!newFullTickThisFrame)
+                    return;
+                framesWithNewFullTick++;
+                Assert.IsFalse(frameTime.IsOffFrame, $"an off frame must not predict a new full tick, IsOffFrame still compared {frameTime.ServerTick.ToFixedString()} against the previous connection's ticks");
+            };
+            testWorld.ConnectAsync(FrameTime, maxSteps: 64, serverListen: false).Wait(); // the server already listens
+            testWorld.GoInGame();
+            for (int i = 0; i < 32; ++i)
+                testWorld.Tick(FrameTime);
+            Assert.That(lastTargetOnFirstConnection.TicksSince(firstTargetAfterReconnect), Is.GreaterThan(1), "test setup issue: the reconnect's first target must be lower than the last one of the first connection, otherwise IsNewerThan is right anyway");
+            Assert.That(framesWithNewFullTick, Is.GreaterThan(0), "test setup issue: the client never predicted a new full tick after reconnecting");
         }
 
         [DisableAutoCreation]
         [UpdateInGroup(typeof(PredictedSimulationSystemGroup))]
         internal partial struct AssertNetworkTimeSingletonValuesCorrectInsidePredictionLoopSystem : ISystem
         {
+            public static NetcodeConfig.PartialTickMode PartialTickMode;
+            public static bool NewFullTickThisFrame; // reset by the test before each prediction loop
             public static bool HasHadPartialTickOnClient;
             public static bool HasHadFullTickOnClient;
             public static bool HasHadFinalPredictionTickOnClient;
@@ -1839,8 +2013,9 @@ namespace Unity.Netcode.Tests
             private int m_LastFinalTickIndex;
             private double m_LastElapsedNetworkTimeOnServer;
 
-            public static void Reset()
+            public static void Reset(NetcodeConfig.PartialTickMode partialTickMode)
             {
+                PartialTickMode = partialTickMode;
                 HasHadPartialTickOnClient = false;
                 HasHadFullTickOnClient = false;
                 HasHadFinalPredictionTickOnClient = false;
@@ -1849,7 +2024,7 @@ namespace Unity.Netcode.Tests
 
             public static void Validate()
             {
-                Assert.IsTrue(HasHadPartialTickOnClient);
+                Assert.AreEqual(PartialTickMode == NetcodeConfig.PartialTickMode.PartialTicks, HasHadPartialTickOnClient, "partial ticks inside the prediction loop should follow NetcodeConfig.PartialTickModeSelection");
                 Assert.IsTrue(HasHadFullTickOnClient);
                 Assert.IsTrue(HasHadFinalPredictionTickOnClient);
                 Assert.IsTrue(HasHadFinalPredictionTickOnServer);
@@ -1897,6 +2072,7 @@ namespace Unity.Netcode.Tests
 
                     if (networkTime.IsFirstTimeFullyPredictingTick)
                     {
+                        NewFullTickThisFrame = true;
                         if (m_LatestFullServerTick.IsValid) Assert.That(networkTime.ServerTick.TicksSince(m_LatestFullServerTick), Is.GreaterThanOrEqualTo(0), "networkTime.ServerTick.TicksSince(m_LatestFullServerTick)");
                         m_LatestFullServerTick = networkTime.ServerTick;
                     }
@@ -1951,7 +2127,11 @@ namespace Unity.Netcode.Tests
                 }
                 else if (m_LastFinalTickIndex != default)
                 {
-                    Assert.That(NetCodeTestWorld.TickIndex - m_LastFinalTickIndex, Is.EqualTo(1), "TickIndex - m_LastFinalTickIndex");
+                    // with FullTicksOnly the client loop skips frames that have nothing new to predict, so more than one frame can pass between final ticks
+                    if (PartialTickMode == NetcodeConfig.PartialTickMode.PartialTicks)
+                        Assert.That(NetCodeTestWorld.TickIndex - m_LastFinalTickIndex, Is.EqualTo(1), "TickIndex - m_LastFinalTickIndex");
+                    else
+                        Assert.That(NetCodeTestWorld.TickIndex - m_LastFinalTickIndex, Is.GreaterThanOrEqualTo(1), "TickIndex - m_LastFinalTickIndex");
                 }
 
                 Assert.Zero(networkTime.EffectiveInputLatencyTicks, "EffectiveInputLatencyTicks");

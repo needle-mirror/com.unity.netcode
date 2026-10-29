@@ -61,6 +61,16 @@ namespace Unity.Netcode.Physics.Tests
 
     internal class RateManagerTests
     {
+        /// <summary>The authoring GameObject created by the test, so we dispose it.</summary>
+        GameObject m_CubeGameObject;
+
+        [TearDown]
+        public void DestroyAuthoringGameObject()
+        {
+            if (m_CubeGameObject)
+                Object.DestroyImmediate(m_CubeGameObject);
+        }
+
         [TestCase(60, 60)]
         [TestCase(60, 120)]
         [TestCase(60, 180)]
@@ -74,7 +84,7 @@ namespace Unity.Netcode.Physics.Tests
             testWorld.TestSpecificAdditionalAssemblies.Add("Unity.Physics,");
             testWorld.Bootstrap(true, typeof(CheckPhysicsRunOnPartial));
 
-            var cubeGameObject = new GameObject();
+            var cubeGameObject = m_CubeGameObject = new GameObject();
             var authoringComponent = cubeGameObject.AddComponent<GhostAuthoringComponent>();
             authoringComponent.SupportedGhostModes = GhostModeMask.Predicted;
             cubeGameObject.name = "Predicted";
@@ -84,7 +94,11 @@ namespace Unity.Netcode.Physics.Tests
             cubeGameObject.AddComponent<UnityEngine.BoxCollider>().size = new Vector3(1,1,1);
 
             Assert.IsTrue(testWorld.CreateGhostCollection(cubeGameObject));
-            testWorld.CreateWorlds(true, 1);
+            // Baked during world creation; alive at the first tick, its dynamic Rigidbody fails the non-ghost Rigidbody validation.
+            testWorld.CreateWorlds(true, 1, tickWorldAfterCreation: false);
+            Object.DestroyImmediate(cubeGameObject);
+            m_CubeGameObject = null;
+            testWorld.Tick();
             SetupTickRate(testWorld, simulationTickRate, physicsTickRate);
             testWorld.Connect();
             testWorld.GoInGame();
@@ -98,6 +112,15 @@ namespace Unity.Netcode.Physics.Tests
             Assert.IsFalse(clientTime0.IsPartialTick);
 
             testWorld.SpawnOnServer(0);
+
+            // Physics steps from the first tick now, not from the first predicted physics ghost, so only count from here.
+            foreach (var world in new[] { testWorld.ServerWorld, testWorld.ClientWorlds[0] })
+            {
+                var check = world.GetExistingSystemManaged<CheckPhysicsRunOnPartial>();
+                check.numFullTickUpdates = 0;
+                check.numPartialTickUpdates = 0;
+                check.firstTick = default;
+            }
 
             var serverTime0 = testWorld.GetNetworkTime(testWorld.ServerWorld);
             var deltaTime = 1f / 60 / 4;

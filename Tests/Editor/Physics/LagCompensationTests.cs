@@ -1,5 +1,6 @@
 #pragma warning disable CS0618 // Disable Entities.ForEach obsolete warnings
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using NUnit.Framework;
 using Unity.Entities;
@@ -480,6 +481,21 @@ namespace Unity.Netcode.Physics.Tests
         internal static float MovementSpeedPerTick = 0.5f; // It's larger than the diameter of each collider,
                                                            // which means we're validating perfect hits.
 
+        /// <summary>Authoring GameObjects created by <see cref="InitTest"/>, which the test world doesn't destroy.</summary>
+        static readonly List<GameObject> s_AuthoringGameObjects = new();
+
+        /// <summary>Removes the dynamic authoring Rigidbodies from the default physics scene, which netcode now steps and validates.</summary>
+        static void DestroyAuthoringGameObjects()
+        {
+            foreach (var gameObject in s_AuthoringGameObjects)
+                UnityEngine.Object.DestroyImmediate(gameObject);
+            s_AuthoringGameObjects.Clear();
+        }
+
+        /// <summary>Covers tests that fail before <see cref="InitTest"/> gets to destroy them.</summary>
+        [TearDown]
+        public void TearDown() => DestroyAuthoringGameObjects();
+
         [Test]
         public void LagCompensationDoesNotUpdateIfLagCompensationConfigIsNotPresent()
         {
@@ -897,10 +913,13 @@ namespace Unity.Netcode.Physics.Tests
             if (!useStaticColliders) cubeGameObject.AddComponent<Rigidbody>().useGravity = false;
             if (!useStaticColliders) sphereGameObject.AddComponent<Rigidbody>().useGravity = false;
             if (!useStaticColliders) playerGameObject.AddComponent<Rigidbody>().useGravity = false;
+            s_AuthoringGameObjects.AddRange(new[] { cubeGameObject, sphereGameObject, playerGameObject });
 
             Assert.IsTrue(testWorld.CreateGhostCollection(playerGameObject, cubeGameObject, sphereGameObject));
 
-            testWorld.CreateWorlds(true, 1);
+            // Not ticked yet: the authoring GameObjects' dynamic Rigidbodies would fail the non-ghost Rigidbody validation, and physics must not build before the PhysicsStep below exists.
+            testWorld.CreateWorlds(true, 1, tickWorldAfterCreation: false);
+            DestroyAuthoringGameObjects();
 
             serverEm = testWorld.ServerWorld.EntityManager;
             clientEm = testWorld.ClientWorlds[0].EntityManager;
@@ -914,6 +933,7 @@ namespace Unity.Netcode.Physics.Tests
             step.SolverIterationCount = 1;
             serverEm.CreateSingleton(step);
             clientEm.CreateSingleton(step);
+            testWorld.Tick();
             testWorld.Connect(maxSteps: 32);
 
             ResetHits();

@@ -1,8 +1,8 @@
 # Gather metrics
 
-Gather metrics to monitor performance and identify potential issues in your Netcode for Entities project.
+Gather metrics to monitor performance and identify potential issues in your Unity Netcode project.
 
-There are two ways to gather metrics in Netcode for Entities:
+There are two ways to gather metrics in Unity Netcode:
 
 * Use the [Network Profiler tool](network-profiler.md) by selecting **Window** > **Multiplayer** > **Network Debugger** in the Editor. This provides you with a simple web interface to view metrics.
 * Create a [`GhostMetricsMonitor`](xref:Unity.Netcode.GhostMetricsMonitor) singleton and populate it with the data points you want to monitor. This allows you to access the metrics programmatically and use them in your project logic or for custom monitoring solutions.

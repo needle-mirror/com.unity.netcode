@@ -1,14 +1,14 @@
 # PlayMode Tool
 
-Use the Netcode for Entities PlayMode Tool to simulate a network and debug your multiplayer project while running in Play mode.
+Use the Unity Netcode PlayMode Tool to simulate a network and debug your multiplayer project while running in Play mode.
 
 Open the __PlayMode Tools__ window from **Window** > **Multiplayer** > **PlayMode Tools** to do the following:
 
-* Select the behavior of the Netcode for Entities bootstrapping flow (assuming it's enabled) when you enter Play mode. This controls whether [`ClientServerBootstrap`](xref:Unity.Netcode.ClientServerBootstrap) creates a client world, a server world, or both client and server worlds, and whether they connect automatically.
+* Select the behavior of the Unity Netcode bootstrapping flow (assuming it's enabled) when you enter Play mode. This controls whether [`ClientServerBootstrap`](xref:Unity.Netcode.ClientServerBootstrap) creates a client world, a server world, or both client and server worlds, and whether they connect automatically.
 * Enable and configure the [network simulator](../network-connection.md#network-simulator).
 * Configure the number of [thin-clients](thin-clients.md) to use.
 * Change the current [logging level](logging.md), and control whether or not Unity creates packet dumps.
-* View, control, and debug Netcode for Entities client and server worlds and their transport data (only available after entering Play mode).
+* View, control, and debug Unity Netcode client and server worlds and their transport data (only available after entering Play mode).
 * Display bounding box gizmos for all ghosts.
 
 <img src="../images/playmode-tool.png" width="600" alt="Playmode Tool"/>
@@ -17,8 +17,8 @@ Open the __PlayMode Tools__ window from **Window** > **Multiplayer** > **PlayMod
 
 | **Property** | **Description** |
 |---|---|
-| __PlayMode Type__ | Determines the behavior of the Netcode for Entities bootstrapping flow (assuming it's enabled) when entering Play mode. __Client__ spawns only the client world, __Server__ spawns only the server world, and __Client & Server__ spawns one of each. |
-| __Simulate Dedicated Server__ | Determines the build environment that Netcode for Entities emulates when it bakes the ServerWorld version of the sub scenes. For example, a client-hosted game server might have some additional assemblies that are unavailable on a Dedicated Game Server (DGS) build, so with this toggle unchecked, types in those assemblies show up on the entities within the ServerWorld. This option is only visible when **Client Hosted Builds** are enabled in the **Project Settings**, because it defaults to emulating a DGS if your client can't support hosting a game server. |
+| __PlayMode Type__ | Determines the behavior of the Unity Netcode bootstrapping flow (assuming it's enabled) when entering Play mode. __Client__ spawns only the client world, __Server__ spawns only the server world, and __Client & Server__ spawns one of each. |
+| __Simulate Dedicated Server__ | Determines the build environment that Unity Netcode emulates when it bakes the ServerWorld version of the sub scenes. For example, a client-hosted game server might have some additional assemblies that are unavailable on a Dedicated Game Server (DGS) build, so with this toggle unchecked, types in those assemblies show up on the entities within the ServerWorld. This option is only visible when **Client Hosted Builds** are enabled in the **Project Settings**, because it defaults to emulating a DGS if your client can't support hosting a game server. |
 | __Num Thin Clients__ | Set the number of [thin clients](thin-clients.md) spawned and automatically maintained in-Editor by the package. You can use these clients to test multiplayer PvP interactions. Thin clients can't present and don't spawn any ghosts they receive from the server. However, they can generate fake input, and simulate a realistic load on the server. |
 
 > [!NOTE]
@@ -49,7 +49,7 @@ Unity runs the network emulation using a [Unity Transport pipeline stage](https:
 |---|---|
 | __RTT Delay (ms)__ | Use this property to emulate round trip time (RTT). This property delays the incoming and outgoing packet (in ms) such that the sum of the delays equals the specified value. |
 | __RTT Jitter (ms)__ | Use this property to add (or subtract) a random value to the delay, which makes the delay a value between the delay you have set plus or minus the jitter value. For example, if you set __RTTDelay__ to 45 and __RTTJitter__ to 5, you will get a random value between 40 and 50. |
-| __Packet Drop (%)__ | Use this property to simulate bad connections where not all packets arrive. Specify a value (as a percentage) and Netcode for Entities discards that percentage of packets from the total it receives. For example, set the value to 5 and Netcode for Entities discards 5% of all incoming and outgoing packets. |
+| __Packet Drop (%)__ | Use this property to simulate bad connections where not all packets arrive. Specify a value (as a percentage) and Unity Netcode discards that percentage of packets from the total it receives. For example, set the value to 5 and Unity Netcode discards 5% of all incoming and outgoing packets. |
 | __Packet Fuzz (%)__ | Use this property to simulate security-related person-in-the-middle (PITM) attacks, where malicious clients attempt to bring down your server (or other clients) by intentionally serializing bad data. |
 | __Auto Connect Address (Client only)__ | Specify which server address a client connects to. This field only appears if you set __PlayMode Type__ to __Client__. If you're not using auto connect functionality, your code needs to call `ClientServerBootstrap.IsEditorInputtedAddressValidForConnect` and manually connect to the output `NetworkEndpoint`. |
 | __Auto Connect Port (Client only)__ | Override and/or specify which port to use for both listening (server) and connecting (client) |

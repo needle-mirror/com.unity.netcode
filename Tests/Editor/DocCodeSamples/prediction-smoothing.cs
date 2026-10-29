@@ -51,5 +51,18 @@ namespace DocumentationCodeSamples
             }
         }
         #endregion
+
+        static void ConfigureSnapThreshold(EntityManager entityManager, Entity predictedGhost)
+        {
+            #region SmoothingThreshold
+            // Snap instead of smoothing whenever the position changes by 2 units or more,
+            // so that short teleports aren't mistaken for a prediction error.
+            entityManager.AddComponentData(predictedGhost, new DefaultSmoothingActionUserParams
+            {
+                maxDist = 2f,
+                delta = 1f,
+            });
+            #endregion
+        }
     }
 }

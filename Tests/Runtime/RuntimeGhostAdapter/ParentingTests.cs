@@ -82,7 +82,7 @@ namespace Unity.Netcode.Tests
         /// <summary>
         /// Creates and returns a GhostPrefab with parent replication enabled.
         /// </summary>
-        static GameObject CreateGhostPrefab(string name, Vector3 localScale, GhostOptimizationMode optimizationMode = GhostOptimizationMode.Dynamic)
+        static GameObject CreateGhostPrefab(string name, Vector3 localScale, GhostOptimizationMode optimizationMode = GhostOptimizationMode.Dynamic, int importance = 1)
         {
             var prefab = GhostObjectPrefabHelper.CreateGhostBehaviourPrefab(
                 NetCodeTestWorld.k_GeneratedFolderBasePath, name, autoRegister: false, typeof(PredictionCallbackHelper));
@@ -90,6 +90,7 @@ namespace Unity.Netcode.Tests
             var ghost = prefab.GetComponent<GhostObject>();
             ghost.ParentReplication = true;
             ghost.OptimizationMode = optimizationMode;
+            ghost.Importance = importance;
             Netcode.RegisterPrefab(prefab);
             return prefab;
         }
@@ -248,15 +249,15 @@ namespace Unity.Netcode.Tests
         /// <summary>
         /// Similar to <see cref="CreateGhostPrefab"/>, but lets the caller select the single-world-host smoothing mode.
         /// </summary>
-        static GameObject CreateHostGhostPrefab(string name, Vector3 localScale, SingleWorldHostInterpolationMode mode,
-            GhostMode defaultGhostMode = GhostMode.Interpolated)
+        static GameObject CreateHostGhostPrefab(string name, Vector3 localScale, FullTickSmoothingMode mode,
+            GhostMode defaultGhostMode = GhostMode.Interpolated, bool parentReplication = true)
         {
             var prefab = GhostObjectPrefabHelper.CreateGhostBehaviourPrefab(
                 NetCodeTestWorld.k_GeneratedFolderBasePath, name, autoRegister: false, typeof(PredictionCallbackHelper));
             prefab.transform.localScale = localScale;
             var ghost = prefab.GetComponent<GhostObject>();
-            ghost.ParentReplication = true;
-            ghost.SingleWorldHostInterpolationSmoothing = mode;
+            ghost.ParentReplication = parentReplication;
+            ghost.FullTickSmoothing = mode;
             // SupportedGhostModes is already All. A predicted ghost runs in PredictedSimulationSystemGroup off the
             // predicted tick, rather than being blended off the interpolation tick.
             ghost.DefaultGhostMode = defaultGhostMode;
@@ -264,8 +265,8 @@ namespace Unity.Netcode.Tests
             return prefab;
         }
 
-        [Test(Description = "On a single-world host, a worldPositionStays:true reparent must preserve the child's world transform for every SingleWorldHostInterpolationMode.")]
-        public async Task SingleWorldHost_ParentWorldPositionStaysTrue_PreservesWorldTransform([Values] SingleWorldHostInterpolationMode mode)
+        [Test(Description = "On a single-world host, a worldPositionStays:true reparent must preserve the child's world transform for every FullTickSmoothingMode.")]
+        public async Task SingleWorldHost_ParentWorldPositionStaysTrue_PreservesWorldTransform([Values] FullTickSmoothingMode mode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
@@ -326,14 +327,14 @@ namespace Unity.Netcode.Tests
         /// </summary>
         /// <returns>The parent and child instances of the prefabs created.</returns>
         static async Task<(GhostObject parent, GhostObject child)> SetupHostParentAndChild(NetCodeTestWorld testWorld,
-            SingleWorldHostInterpolationMode childMode, Vector3 parentScale,
+            FullTickSmoothingMode childMode, Vector3 parentScale,
             GhostMode defaultGhostMode = GhostMode.Interpolated,
-            SingleWorldHostInterpolationMode? parentModeOverride = null,
-            Quaternion? childRotation = null)
+            FullTickSmoothingMode? parentModeOverride = null,
+            Quaternion? childRotation = null, bool parentReplication = true)
         {
             var serial = ++s_FlickerPrefabSerial;
-            var parentPrefab = CreateHostGhostPrefab($"FlickerParent{serial}", parentScale, parentModeOverride ?? SingleWorldHostInterpolationMode.Disabled, defaultGhostMode);
-            var childPrefab = CreateHostGhostPrefab($"FlickerChild{serial}", Vector3.one, childMode, defaultGhostMode);
+            var parentPrefab = CreateHostGhostPrefab($"FlickerParent{serial}", parentScale, parentModeOverride ?? FullTickSmoothingMode.Disabled, defaultGhostMode, parentReplication);
+            var childPrefab = CreateHostGhostPrefab($"FlickerChild{serial}", Vector3.one, childMode, defaultGhostMode, parentReplication);
 
             // The default 7 step budget is not enough for the handshake under a latency profile. It ticks only until
             // connected, so a larger cap costs the cases without latency nothing.
@@ -453,7 +454,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "The authority's own GameObject must not move on any frame of a worldPositionStays:true reparent. A reparent changes the transform space LocalTransform is expressed in, which host smoothing then blends across.")]
-        public async Task SingleWorldHost_Static_ParentWorldPositionStaysTrue_NoHostPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task SingleWorldHost_Static_ParentWorldPositionStaysTrue_NoHostPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
@@ -473,7 +474,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "As above, with the child driven from GhostBehaviour.PredictionUpdate so the reparent lands mid-motion.")]
-        public async Task SingleWorldHost_PredictedMotion_ParentWorldPositionStaysTrue_NoHostPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task SingleWorldHost_PredictedMotion_ParentWorldPositionStaysTrue_NoHostPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
@@ -495,8 +496,25 @@ namespace Unity.Netcode.Tests
             Assert.Less(worstScale, 0.02f, $"childMode={childMode}: host WORLD scale changed during a WPS=true reparent (worst {worstScale:F4})");
         }
 
+        [Test(Description = "A worldPositionStays:true reparent with ParentReplication disabled must not move the authority's GameObject either. The parent change stays local, but host smoothing still restores the entity's LocalTransform onto the GameObject every frame, so the entity must take the re-expressed local values.")]
+        public async Task SingleWorldHost_ParentReplicationDisabled_ParentWorldPositionStaysTrue_NoHostPop([Values] FullTickSmoothingMode childMode)
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, childMode, Vector3.one, parentReplication: false);
+
+            var posBefore = child.transform.position;
+
+            child.transform.SetParent(parent.transform, worldPositionStays: true);
+            var (worstPos, _, worstFrame) = await WorstDeviationAsync(testWorld, child.transform, k_SettleTicks * 4);
+
+            Assert.AreEqual(parent.transform, child.transform.parent, $"childMode={childMode}: the local parent change should stand");
+            AssertApprox(posBefore, child.transform.position, $"childMode={childMode}: host settled world position");
+            Assert.Less(worstPos, 0.02f, $"childMode={childMode}: host WORLD position moved during a WPS=true reparent (worst {worstPos:F4} at frame {worstFrame})");
+        }
+
         [Test(Description = "A remote client must not see the child's world pose move on any frame of a worldPositionStays:true reparent.")]
-        public async Task RemoteClient_Static_ParentWorldPositionStaysTrue_NoClientPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task RemoteClient_Static_ParentWorldPositionStaysTrue_NoClientPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -517,7 +535,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "As above, while the ghost is moving. This is the case ParentingInterpolationFixSystem pins for, where the interpolation window straddles the reparent tick.")]
-        public async Task RemoteClient_PredictedMotion_ParentWorldPositionStaysTrue_NoClientPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task RemoteClient_PredictedMotion_ParentWorldPositionStaysTrue_NoClientPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -538,8 +556,107 @@ namespace Unity.Netcode.Tests
             Assert.Less(worstScale, 0.02f, $"childMode={childMode}: client WORLD scale changed during a WPS=true reparent (worst {worstScale:F4})");
         }
 
+        // Full tick smoothing moves a ghost the same fraction of a tick on every frame, so its world step is a fraction of
+        // k_MovePerTick. A one tick threshold cannot see a reparent artifact that is at most one tick of motion.
+        const float k_SmoothedStepTolerance = 0.004f;
+
+        /// <summary>
+        /// Measures the smallest and largest single-frame step of the world position.
+        /// </summary>
+        /// <returns>The smallest and largest step, and the frame each was measured on.</returns>
+        static async Task<(float min, float max, int minFrame, int maxFrame)> FrameStepRangeAsync(NetCodeTestWorld testWorld, Transform observed, int frames)
+        {
+            var previous = observed.position;
+            var min = float.MaxValue;
+            var max = 0f;
+            var minFrame = -1;
+            var maxFrame = -1;
+            for (int frame = 0; frame < frames; ++frame)
+            {
+                await testWorld.TickMultipleAsync(1, k_SubTickDt);
+                var step = Vector3.Distance(previous, observed.position);
+                previous = observed.position;
+                if (step < min)
+                {
+                    min = step;
+                    minFrame = frame;
+                }
+                if (step > max)
+                {
+                    max = step;
+                    maxFrame = frame;
+                }
+            }
+            return (min, max, minFrame, maxFrame);
+        }
+
+        /// <summary>
+        /// Reparents a moving, full tick smoothed ghost and asserts the observed world step keeps the rhythm it had before the reparent.
+        /// A larger step is a pop, a smaller one a stall.
+        /// </summary>
+        static async Task AssertReparentKeepsTheSmoothedStep(NetCodeTestWorld testWorld, Transform observed, string observer, Action reparent)
+        {
+            // Reach a steady rate first, then measure the step the smoothing produces before the reparent.
+            await testWorld.TickMultipleAsync(32, k_SubTickDt);
+            var (steadyMin, steadyMax, _, _) = await FrameStepRangeAsync(testWorld, observed, 16);
+            Assert.Greater(steadyMin, k_SmoothedStepTolerance, $"{observer}: precondition, a full tick smoothed ghost moves on every frame (steady step {steadyMin:F4})");
+            Assert.Less(steadyMax - steadyMin, k_SmoothedStepTolerance, $"{observer}: precondition, the smoothed step is steady ({steadyMin:F4} to {steadyMax:F4})");
+
+            reparent();
+            var (min, max, minFrame, maxFrame) = await FrameStepRangeAsync(testWorld, observed, k_SettleTicks * 4);
+
+            Assert.Less(max, steadyMax + k_SmoothedStepTolerance, $"{observer}: WORLD position jumped {max:F4} in a single frame at frame {maxFrame} during a WPS=true reparent (the smoothed step is {steadyMax:F4})");
+            Assert.Greater(min, steadyMin - k_SmoothedStepTolerance, $"{observer}: WORLD position stalled ({min:F4}) at frame {minFrame} during a WPS=true reparent (the smoothed step is {steadyMin:F4})");
+        }
+
+        [Test(Description = "A moving, full tick smoothed ghost reparented on a single-world host must keep its smoothed step. Resetting the smoothing cache on the reparent shows the newest tick at once, then holds it until the next tick.")]
+        public async Task SingleWorldHost_PredictedMotion_FullTickSmoothing_Reparent_KeepsTheSmoothedStep([Values] bool parentReplication)
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one, parentReplication: parentReplication);
+            DrivePredictedMotion(child);
+
+            await AssertReparentKeepsTheSmoothedStep(testWorld, child.transform, "host",
+                () => child.transform.SetParent(parent.transform, worldPositionStays: true));
+        }
+
+        [Test(Description = "As above, for a predicted ghost observed on a remote client, which full tick smoothing covers when partial ticks are disabled. The client applies the replicated parent in ClientApplyParentingToGameObjectSystem.")]
+        public async Task RemoteClient_PredictedGhost_FullTickSmoothing_Reparent_KeepsTheSmoothedStep()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await SetupWorldsAsync(testWorld);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one, defaultGhostMode: GhostMode.Predicted);
+            var clientChild = RemoteChildOf(testWorld, child);
+            // A predicted client instance runs the same motion, so it predicts what the authority simulates.
+            DrivePredictedMotion(child);
+            DrivePredictedMotion(clientChild);
+
+            await AssertReparentKeepsTheSmoothedStep(testWorld, clientChild.transform, "client",
+                () => child.transform.SetParent(parent.transform, worldPositionStays: true));
+        }
+
+        [Test(Description = "As above, but the predicted client parents its own ghost while the authority makes the same change, so the replicated parent confirms the prediction. That change goes through GhostObject.OnTransformParentChanged on the client, not through ClientApplyParentingToGameObjectSystem.")]
+        public async Task RemoteClient_PredictedGhost_ClientParents_FullTickSmoothing_KeepsTheSmoothedStep()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await SetupWorldsAsync(testWorld);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one, defaultGhostMode: GhostMode.Predicted);
+            var clientChild = RemoteChildOf(testWorld, child);
+            var clientParent = ClientInstanceOf(parent, RemoteClientWorld(testWorld));
+            DrivePredictedMotion(child);
+            DrivePredictedMotion(clientChild);
+
+            await AssertReparentKeepsTheSmoothedStep(testWorld, clientChild.transform, "client", () =>
+            {
+                clientChild.transform.SetParent(clientParent.transform, worldPositionStays: true);
+                child.transform.SetParent(parent.transform, worldPositionStays: true);
+            });
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "the client's parent should be confirmed by the authority, not corrected away");
+        }
+
         [Test(Description = "A worldPositionStays:true reparent under a non-uniformly scaled parent must not change the child's world scale on any frame. The 3D scale is replicated through PostTransformMatrix rather than LocalTransform.Scale, so it reaches the client by a different path than position.")]
-        public async Task SingleWorldHost_NonUniformParentScale_ParentWorldPositionStaysTrue_NoHostScaleFlicker([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task SingleWorldHost_NonUniformParentScale_ParentWorldPositionStaysTrue_NoHostScaleFlicker([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
@@ -555,7 +672,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "As above, observed on the remote client, where PostTransformMatrix interpolates across the reparent tick.")]
-        public async Task RemoteClient_NonUniformParentScale_ParentWorldPositionStaysTrue_NoClientScaleFlicker([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task RemoteClient_NonUniformParentScale_ParentWorldPositionStaysTrue_NoClientScaleFlicker([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -576,7 +693,7 @@ namespace Unity.Netcode.Tests
         static readonly Quaternion k_ShearingChildRotation = Quaternion.Euler(0f, 30f, 0f);
 
         [Test(Description = "A rotated child under a non-uniformly scaled parent. The composed world matrix is a shear, so lossyScale only approximates it: inferring worldPositionStays from world space would read this as false and skip the pin.")]
-        public async Task SingleWorldHost_ShearedParent_ParentWorldPositionStaysTrue_NoHostPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task SingleWorldHost_ShearedParent_ParentWorldPositionStaysTrue_NoHostPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await testWorld.SetupGameObjectTest(serverCount: 0, clientCount: 0, singleWorldHostCount: 1);
@@ -594,7 +711,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "As above, observed on the remote client, where the skipped pin shows up as the straddle artifact rather than as a settled error.")]
-        public async Task RemoteClient_ShearedParent_ParentWorldPositionStaysTrue_NoClientPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task RemoteClient_ShearedParent_ParentWorldPositionStaysTrue_NoClientPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -720,7 +837,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "Predicted ghosts, observed on the host. A predicted ghost runs off the predicted tick, so the interpolation window ParentingInterpolationFixSystem samples belongs to a different timeline.")]
-        public async Task Predicted_Static_ParentWorldPositionStaysTrue_NoHostPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task Predicted_Static_ParentWorldPositionStaysTrue_NoHostPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             // Host-observed, so single-world host only. A dedicated server has no local view to pop.
@@ -738,7 +855,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "Predicted ghosts, observed on the remote client. One authored prefab serves both deployments: prediction and single-world-host interpolation are both enabled. The interpolation setting is inert on a dedicated server, so both smoothing values behave the same there.")]
-        public async Task Predicted_Static_ParentWorldPositionStaysTrue_NoClientPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task Predicted_Static_ParentWorldPositionStaysTrue_NoClientPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -756,7 +873,7 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "The worldPositionStays:false control. ClientApplyParentingToGameObjectSystem always reparents the client as though it were false, so a clean result here places any worldPositionStays:true artifact on the authority rather than in the client's SetParent call.")]
-        public async Task Predicted_Static_ParentWorldPositionStaysFalse_NoClientPop([Values] SingleWorldHostInterpolationMode childMode)
+        public async Task Predicted_Static_ParentWorldPositionStaysFalse_NoClientPop([Values] FullTickSmoothingMode childMode)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -799,8 +916,8 @@ namespace Unity.Netcode.Tests
             // Set before the worlds exist: the profile is read when the client driver is built.
             testWorld.SetTestLatencyProfile(NetCodeTestLatencyProfile.RTT60ms);
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one,
-                defaultGhostMode: GhostMode.Predicted, parentModeOverride: SingleWorldHostInterpolationMode.Interpolate);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one,
+                defaultGhostMode: GhostMode.Predicted, parentModeOverride: FullTickSmoothingMode.Interpolate);
             var clientChild = RemoteChildOf(testWorld, child);
 
             var predictedTicks = CountPredictedTicks(testWorld, clientChild);
@@ -821,8 +938,8 @@ namespace Unity.Netcode.Tests
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one,
-                defaultGhostMode: GhostMode.Predicted, parentModeOverride: SingleWorldHostInterpolationMode.Interpolate);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one,
+                defaultGhostMode: GhostMode.Predicted, parentModeOverride: FullTickSmoothingMode.Interpolate);
             var clientWorld = RemoteClientWorld(testWorld);
             var clientChild = RemoteChildOf(testWorld, child);
             var clientParent = ClientInstanceOf(parent, clientWorld);
@@ -847,7 +964,7 @@ namespace Unity.Netcode.Tests
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one);
             var clientWorld = RemoteClientWorld(testWorld);
             var clientChild = RemoteChildOf(testWorld, child);
             var clientParent = ClientInstanceOf(parent, clientWorld);
@@ -896,8 +1013,8 @@ namespace Unity.Netcode.Tests
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one,
-                defaultGhostMode: GhostMode.Predicted, parentModeOverride: SingleWorldHostInterpolationMode.Interpolate);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one,
+                defaultGhostMode: GhostMode.Predicted, parentModeOverride: FullTickSmoothingMode.Interpolate);
             var clientWorld = RemoteClientWorld(testWorld);
             var clientChild = RemoteChildOf(testWorld, child);
             var clientParent = ClientInstanceOf(parent, clientWorld);
@@ -934,7 +1051,7 @@ namespace Unity.Netcode.Tests
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one);
             var clientWorld = RemoteClientWorld(testWorld);
             var clientChild = RemoteChildOf(testWorld, child);
             var clientParent = ClientInstanceOf(parent, clientWorld);
@@ -1113,8 +1230,8 @@ namespace Unity.Netcode.Tests
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
-            var (parent, child) = await SetupHostParentAndChild(testWorld, SingleWorldHostInterpolationMode.Interpolate, Vector3.one,
-                defaultGhostMode: GhostMode.Predicted, parentModeOverride: SingleWorldHostInterpolationMode.Interpolate);
+            var (parent, child) = await SetupHostParentAndChild(testWorld, FullTickSmoothingMode.Interpolate, Vector3.one,
+                defaultGhostMode: GhostMode.Predicted, parentModeOverride: FullTickSmoothingMode.Interpolate);
             var clientWorld = RemoteClientWorld(testWorld);
             var clientParent = ClientInstanceOf(parent, clientWorld);
             var clientChild = ClientInstanceOf(child, clientWorld);
@@ -1193,24 +1310,8 @@ namespace Unity.Netcode.Tests
             return prefab;
         }
 
-        /// <summary>
-        /// Re-parents from PredictionUpdate on the input.Registered on both sides, so each derives the change itself and
-        /// the client re-derives it on every re-simulated tick.
-        /// </summary>
-        static void ParentOnInput(GhostObject ghost, GhostObject under)
-        {
-            var helper = ghost.GetComponent<PredictionCallbackHelper>();
-            helper.OnPredictionEvent += _ =>
-            {
-                if (helper.Input.Value.value == 1 && ghost.transform.parent != under.transform)
-                {
-                    ghost.transform.SetParent(under.transform, worldPositionStays: false);
-                }
-            };
-        }
-
-        [Test(Description = "The other half of predicted parenting: the client predicts the change AND the authority derives the same change from the same replicated input, so the prediction is confirmed instead of corrected away. This is the path a game would actually use.")]
-        public async Task PredictedGhost_InputDrivenParent_IsConfirmedByTheAuthority()
+        [Test(Description = "The client predicts a parent from its input while running ahead of the authority: every snapshot until the authority catches up rolls the GameObject back to the root and the prediction loop re-derives it. Confirmed when the authority derives the same change from the replicated input, corrected away when it does not.")]
+        public async Task PredictedGhost_InputDrivenParent_AcrossRollback_IsConfirmedOrCorrected([Values] bool mispredict)
         {
             await using var testWorld = new NetCodeTestWorld();
             await SetupWorldsAsync(testWorld);
@@ -1237,20 +1338,57 @@ namespace Unity.Netcode.Tests
 
             var clientChild = ClientInstanceOf(child, clientWorld);
             var clientParent = ClientInstanceOf(parent, clientWorld);
-            Assert.IsTrue(clientChild.CanWriteState, "this case needs a predicted client ghost");
-
-            ParentOnInput(clientChild, clientParent);
-            ParentOnInput(child, parent);
 
             // Raised by the owning client and replicated to the authority.
+            var inputValue = 1;
             var clientHelper = clientChild.GetComponent<PredictionCallbackHelper>();
-            clientHelper.OnInputEvent += _ => clientHelper.Input.Value = new DummyInput { value = 1 };
+            clientHelper.OnInputEvent += _ => clientHelper.Input.Write(new DummyInput { value = inputValue });
 
-            await testWorld.TickMultipleAsync(k_SettleTicks * 2);
+            var authorityParentTick = NetworkTick.Invalid;
+            string loopStartMismatch = null;
+            var clientReparents = 0;
+            // Reparents from PredictionUpdate on the input, so the client re-derives it on every re-simulated tick.
+            void ReparentOnInput(GameObject go)
+            {
+                var isServer = go.GetComponent<GhostObject>().IsServer;
+                var under = isServer ? parent : clientParent;
+                if (!isServer)
+                {
+                    // Every loop re-predicts from the tick after the restored snapshot: at the root until that snapshot carries the authority's parent, under it from then on.
+                    var networkTime = testWorld.GetNetworkTime(clientWorld);
+                    var expected = authorityParentTick.IsValid && networkTime.ServerTick.IsNewerThan(authorityParentTick) ? under.transform : null;
+                    if (networkTime.IsFirstPredictionTick && go.transform.parent != expected)
+                        loopStartMismatch ??= $"tick {networkTime.ServerTick.ToFixedString()}: the loop started under {(go.transform.parent ? go.transform.parent.name : "the root")} instead of {(expected ? expected.name : "the root")}";
+                }
+                if (go.GetComponent<PredictionCallbackHelper>().Input.Read().value != 1 || go.transform.parent == under.transform)
+                    return;
+                go.transform.SetParent(under.transform, worldPositionStays: false);
+                if (isServer)
+                    authorityParentTick = testWorld.GetNetworkTime(testWorld.ServerWorld).ServerTick;
+                else
+                    clientReparents++;
+            }
+            clientHelper.OnPredictionEvent += ReparentOnInput;
+            if (!mispredict)
+                child.GetComponent<PredictionCallbackHelper>().OnPredictionEvent += ReparentOnInput;
 
-            Assert.AreEqual(parent.Entity, ParentingOf(child).Parent, "the authority should have derived the same parent from the replicated input");
-            Assert.AreEqual(clientParent.Entity, ParentingOf(clientChild).Parent, "the client's prediction should be confirmed, not corrected away");
-            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "the client hierarchy should still be parented once the authority's snapshots arrive");
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            Assert.IsNull(loopStartMismatch, loopStartMismatch);
+            // The first reparent is the prediction, each one after is a replay from a rolled back parent.
+            Assert.Greater(clientReparents, 1, "the client never replayed the reparent after a rollback");
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "the client should hold its predicted parent");
+            if (!mispredict)
+            {
+                Assert.AreEqual(parent.transform, child.transform.parent, "the authority should have derived the parent from the replicated input");
+                return;
+            }
+
+            Assert.IsNull(child.transform.parent, "the authority should never have parented");
+            // The client holds its prediction as long as a replayed tick still asks for the parent, the correction only lands once no tick carries the input.
+            inputValue = 0;
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            Assert.IsNull(loopStartMismatch, loopStartMismatch);
+            Assert.IsNull(clientChild.transform.parent, "the client should have been corrected back to the root");
         }
 
         /// <summary>
@@ -1417,6 +1555,178 @@ namespace Unity.Netcode.Tests
             child.transform.SetParent(parent.transform, worldPositionStays: true);
 
             Assert.IsNull(child.transform.parent, "the rejected parent change should have been reverted");
+        }
+
+        [Test(Description = "The authority moves a child to the root and destroys its parent in the same tick. The client must apply the unparent before the parent's despawn destroys the hierarchy, or the child, which the server never despawned, is destroyed with it.")]
+        public async Task ParentDespawned_SameTickAsUnparent_ChildSurvivesOnClient()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            var (serverParent, serverChild, clientParent, clientChild, clientWorld) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+
+            serverChild.transform.SetParent(null, worldPositionStays: true);
+            Object.DestroyImmediate(serverParent.gameObject);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+
+            Assert.IsTrue(clientParent == null, "the despawned parent should be destroyed on the client");
+            Assert.IsTrue(clientChild != null, "the child was never despawned by the server, so the client must not destroy it");
+            Assert.IsTrue(clientWorld.EntityManager.Exists(clientChild.Entity), "the child's ghost entity should still exist on the client");
+            Assert.IsNull(clientChild.transform.parent, "the child should be at the root on the client");
+            AssertApprox(k_ChildPos, clientChild.transform.position, "child world position should be preserved through a WPS=true unparent");
+        }
+
+        [Test(Description = "The authority reparents a child under another ghost and destroys the old parent in the same tick. The child must end up under the new parent on the client.")]
+        public async Task ParentDespawned_SameTickAsReparent_ChildFollowsNewParentOnClient()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            var otherParentPrefab = CreateGhostPrefab("OtherParentGhost", Vector3.one);
+            var (serverParent, serverChild, clientParent, clientChild, clientWorld) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            var serverOtherParent = Object.Instantiate(otherParentPrefab).GetComponent<GhostObject>();
+            serverOtherParent.transform.position = -k_ParentPos;
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            var clientOtherParent = ClientInstanceOf(serverOtherParent, clientWorld);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+
+            serverChild.transform.SetParent(serverOtherParent.transform, worldPositionStays: true);
+            Object.DestroyImmediate(serverParent.gameObject);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+
+            Assert.IsTrue(clientParent == null, "the despawned parent should be destroyed on the client");
+            Assert.IsTrue(clientChild != null, "the child was never despawned by the server, so the client must not destroy it");
+            Assert.AreEqual(clientOtherParent.transform, clientChild.transform.parent, "the child should be under the new parent on the client");
+            AssertApprox(k_ChildPos, clientChild.transform.position, "child world position should be preserved through a WPS=true reparent");
+        }
+
+        [Test(Description = "The authority unparents a child that has its own child and destroys the old parent in the same tick. Only the first surviving generation moves to the root on the client; the grandchild stays under the child.")]
+        public async Task ParentDespawned_SameTickAsUnparent_GrandchildStaysUnderChildOnClient()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            var grandchildPrefab = CreateGhostPrefab("GrandchildGhost", Vector3.one);
+            var (serverParent, serverChild, clientParent, clientChild, clientWorld) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            var serverGrandchild = Object.Instantiate(grandchildPrefab).GetComponent<GhostObject>();
+            var grandchildPos = k_ChildPos + Vector3.up;
+            serverGrandchild.transform.position = grandchildPos;
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            serverGrandchild.transform.SetParent(serverChild.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            var clientGrandchild = ClientInstanceOf(serverGrandchild, clientWorld);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+            Assert.AreEqual(clientChild.transform, clientGrandchild.transform.parent, "precondition: grandchild should be parented under the child");
+
+            serverChild.transform.SetParent(null, worldPositionStays: true);
+            Object.DestroyImmediate(serverParent.gameObject);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+
+            Assert.IsTrue(clientParent == null, "the despawned parent should be destroyed on the client");
+            Assert.IsTrue(clientChild != null, "the child was never despawned by the server, so the client must not destroy it");
+            Assert.IsTrue(clientGrandchild != null, "the grandchild was never despawned by the server, so the client must not destroy it");
+            Assert.IsNull(clientChild.transform.parent, "the child should be at the root on the client");
+            Assert.AreEqual(clientChild.transform, clientGrandchild.transform.parent, "the grandchild should still be under the child on the client");
+            AssertApprox(k_ChildPos, clientChild.transform.position, "child world position should be preserved through a WPS=true unparent");
+            AssertApprox(grandchildPos, clientGrandchild.transform.position, "grandchild world position should be preserved");
+        }
+
+        [Test(Description = "The authority unparents a child and destroys its parent in the same tick, but a send budget holds the child's update back, so the client applies the parent's despawn first. Until the child's own snapshot arrives, it must keep its world position at the root instead of showing its parent-relative position there.")]
+        public async Task ParentDespawned_BeforeChildSnapshotArrives_ChildKeepsWorldPositionOnClient()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            // One chunk per snapshot, and this ghost type outranks the child's for about 20 ticks after every send.
+            var fillerPrefab = CreateGhostPrefab("FillerGhost", Vector3.one, importance: 20);
+            var (serverParent, serverChild, clientParent, clientChild, clientWorld) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            Object.Instantiate(fillerPrefab);
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+
+            testWorld.GetSingletonRW<GhostSendSystemData>(testWorld.ServerWorld).ValueRW.MaxSendChunks = 1;
+            serverChild.transform.SetParent(null, worldPositionStays: true);
+            Object.DestroyImmediate(serverParent.gameObject);
+
+            var framesWaitingForChildSnapshot = 0;
+            for (int i = 0; i < 2 * k_SettleTicks; i++)
+            {
+                await testWorld.TickAsync();
+                Assert.IsTrue(clientChild != null, $"tick {i}: the child was never despawned by the server, so the client must not destroy it");
+                AssertApprox(k_ChildPos, clientChild.transform.position, $"tick {i}: child world position");
+                if (clientParent == null && ParentingOf(clientChild).GetHasParent())
+                {
+                    framesWaitingForChildSnapshot++;
+                }
+            }
+
+            Assert.Greater(framesWaitingForChildSnapshot, 0, "the parent's despawn never arrived ahead of the child's update, so this test did not exercise the gap");
+            Assert.IsNull(clientChild.transform.parent, "the child should be at the root on the client");
+            Assert.IsFalse(ParentingOf(clientChild).GetHasParent(), "the child's own snapshot should have arrived by now");
+        }
+
+        [Test(Description = "The authority reparents a child under a rotated and scaled ghost and destroys the old parent in the same tick, but a send budget holds the child's update back. The child must keep its world pose through the hold and its release under the new parent.")]
+        public async Task ParentDespawned_BeforeChildSnapshotArrives_ChildKeepsWorldPoseUnderRotatedScaledNewParent()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            var fillerPrefab = CreateGhostPrefab("FillerGhost", Vector3.one, importance: 20);
+            var otherParentPrefab = CreateGhostPrefab("OtherParentGhost", 2f * Vector3.one);
+            var (serverParent, serverChild, clientParent, clientChild, clientWorld) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            Object.Instantiate(fillerPrefab);
+            var serverOtherParent = Object.Instantiate(otherParentPrefab).GetComponent<GhostObject>();
+            serverOtherParent.transform.SetPositionAndRotation(-k_ParentPos, Quaternion.Euler(0f, 90f, 0f));
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            var clientOtherParent = ClientInstanceOf(serverOtherParent, clientWorld);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+
+            testWorld.GetSingletonRW<GhostSendSystemData>(testWorld.ServerWorld).ValueRW.MaxSendChunks = 1;
+            serverChild.transform.SetParent(serverOtherParent.transform, worldPositionStays: true);
+            Object.DestroyImmediate(serverParent.gameObject);
+
+            var framesWaitingForChildSnapshot = 0;
+            for (int i = 0; i < 2 * k_SettleTicks; i++)
+            {
+                await testWorld.TickAsync();
+                Assert.IsTrue(clientChild != null, $"tick {i}: the child was never despawned by the server, so the client must not destroy it");
+                AssertApprox(k_ChildPos, clientChild.transform.position, $"tick {i}: child world position");
+                Assert.Less(Quaternion.Angle(Quaternion.identity, clientChild.transform.rotation), 0.1f, $"tick {i}: child world rotation");
+                if (clientParent == null && clientChild.transform.parent == null)
+                {
+                    framesWaitingForChildSnapshot++;
+                }
+            }
+
+            Assert.Greater(framesWaitingForChildSnapshot, 0, "the parent's despawn never arrived ahead of the child's update, so this test did not exercise the gap");
+            Assert.AreEqual(clientOtherParent.transform, clientChild.transform.parent, "the child should be under the new parent on the client");
+            AssertApprox(Vector3.one, clientChild.transform.lossyScale, "child world scale");
+        }
+
+        [Test(Description = "Control: destroying a parent with its child still attached destroys and despawns both, on the server and the client.")]
+        public async Task ParentDespawned_WithChildAttached_BothDespawnOnClient()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            var (serverParent, serverChild, clientParent, clientChild, _) = await SetupParentAndChild(testWorld, Vector3.one);
+
+            serverChild.transform.SetParent(serverParent.transform, worldPositionStays: true);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+            Assert.AreEqual(clientParent.transform, clientChild.transform.parent, "precondition: child should be parented");
+
+            Object.DestroyImmediate(serverParent.gameObject);
+            await testWorld.TickMultipleAsync(k_SettleTicks);
+
+            Assert.IsTrue(serverChild == null, "Unity destroys the child with its parent on the server");
+            Assert.IsTrue(clientParent == null, "the despawned parent should be destroyed on the client");
+            Assert.IsTrue(clientChild == null, "the despawned child should be destroyed on the client");
         }
     }
 }

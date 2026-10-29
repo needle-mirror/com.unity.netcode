@@ -27,7 +27,13 @@
         "nunit.framework.dll"
     ],
     "autoReferenced": false,
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "Unity",
+            "expression": "7000.0.0a12",
+            "define": "UNITY_ENTITIES_WORLD_LIFETIME_CHANGES"
+        }
+    ],
     "defineConstraints": [
         "UNITY_INCLUDE_TESTS"
     ],

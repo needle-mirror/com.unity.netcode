@@ -1,6 +1,9 @@
+using System.Collections;
 using NUnit.Framework;
+using Unity.Netcode.Tests;
 using UnityEditor;
 using UnityEngine;
+using UnityEngine.TestTools;
 using UnityEngine.UIElements;
 using UnityEngine.UIElements.TestFramework;
 using Object = UnityEngine.Object;
@@ -11,7 +14,7 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
     {
         GameObject m_GameObject;
         UnityEditor.Editor m_Editor;
-
+        
         [TearDown]
         public void TearDown()
         {
@@ -34,7 +37,7 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
         }
 
         /// <summary>
-        /// Finds the current inspector window for the Rigidbody component.
+        /// Finds the current inspector window for the GhostObject component.
         /// We need to test that the <see cref="ActiveEditorTracker.ForceRebuild"/> is called each time the toggle is toggled.
         /// This means we have to use the real inspector window rather than a new one
         /// </summary>
@@ -46,10 +49,9 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
 
             var inspectorRoot = m_Editor.CreateInspectorGUI();
             rootVisualElement.Add(inspectorRoot);
-            simulate.FrameUpdate();
 
             var toggle = FindReplicationToggle(inspectorRoot);
-            Assert.That(toggle, Is.Not.Null, "Expected to find a replication toggle on the Rigidbody inspector.");
+            Assert.That(toggle, Is.Not.Null, "Expected to find a replication toggle on the GhostObject inspector.");
             Assert.That(toggle.value, Is.EqualTo(expectedToggleValue), "Incorrect toggle value.");
 
             return toggle;
@@ -59,7 +61,7 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
         {
             foreach (var editor in ActiveEditorTracker.sharedTracker.activeEditors)
             {
-                if (editor.target is Rigidbody)
+                if (editor.target is GhostObject)
                 {
                     return editor;
                 }
@@ -74,7 +76,7 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
         {
             foreach (var label in inspectorRoot.Query<Label>().ToList())
             {
-                if (label.text == GhostMonoBehaviourEditor<Rigidbody, GhostRigidbody>.k_ToggleName)
+                if (label.text == GhostObjectEditor.k_ReplicateRigidbodyToggleName)
                 {
                     return label.parent?.Q<Toggle>();
                 }
@@ -89,50 +91,52 @@ namespace Unity.Netcode.Editor.Tests.UI.Inspection
         ///     - Redo add and remove works
         ///     - That the inspector window is rebuilt anytime the hidden component is added or removed
         /// </summary>
-        [Test]
-        public void ReplicationToggleTest()
+        [UnityTest]
+        public IEnumerator ReplicationToggleTest()
         {
             m_GameObject = new GameObject("GhostMonoBehaviourEditorTestTarget");
-            var rigidbody = m_GameObject.AddComponent<Rigidbody>();
-            Selection.activeGameObject = rigidbody.gameObject;
+            m_GameObject.AddComponent<GhostObject>();
+            Selection.activeGameObject = m_GameObject;
+            // The editor must see the ghost before the Rigidbody arrives, else it reads the Rigidbody as pre-existing with replication opted out.
             ActiveEditorTracker.sharedTracker.ForceRebuild();
-
-
-            // Enable the toggle
-            var toggle = FindCurrentInspector(false);
-            toggle.value = true;
-            simulate.FrameUpdate();
-            AssertComponentState(true, "Toggle Enabled");
-
+            m_GameObject.AddComponent<Rigidbody>();
+            ActiveEditorTracker.sharedTracker.ForceRebuild();
+            
             // Disable the toggle
-            toggle = FindCurrentInspector(true);
+            var toggle = FindCurrentInspector(true);
             toggle.value = false;
-            simulate.FrameUpdate();
+            yield return null;
             AssertComponentState(false, "Toggle Disabled");
-
-            // Undo disable
-            FindCurrentInspector(false);
-            Undo.PerformUndo();
-            simulate.FrameUpdate();
-            AssertComponentState(true, "Undo toggle disable");
+            
+            // Enable the toggle
+            toggle = FindCurrentInspector(false);
+            toggle.value = true;
+            yield return null;
+            AssertComponentState(true, "Toggle Enabled");
 
             // Undo enable
             FindCurrentInspector(true);
             Undo.PerformUndo();
-            simulate.FrameUpdate();
+            yield return null;
             AssertComponentState(false, "Undo toggle enable");
 
-            // Redo the enable
+            // Undo disable
             FindCurrentInspector(false);
-            Undo.PerformRedo();
-            simulate.FrameUpdate();
-            AssertComponentState(true, "Redo toggle enable");
+            Undo.PerformUndo();
+            yield return null;
+            AssertComponentState(true, "Undo toggle disable");
 
             // Redo the disable
             FindCurrentInspector(true);
             Undo.PerformRedo();
-            simulate.FrameUpdate();
+            yield return null;
             AssertComponentState(false, "Redo toggle disable");
+
+            // Redo the enable
+            FindCurrentInspector(false);
+            Undo.PerformRedo();
+            yield return null;
+            AssertComponentState(true, "Redo toggle enable");
         }
 
         [HideInCallstack]

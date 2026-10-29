@@ -934,7 +934,7 @@ namespace Unity.Netcode.Tests.PrespawnTests
             testWorld.Connect();
             testWorld.GoInGame();
 
-            for (int i = 0; i < 8; i++)
+            for (int i = 0; i < 9; i++)
                 testWorld.Tick();
 
             // PrespawnAckSection must be added to client connection on the server, which means it's received the client request to start streaming the prespawn ghosts
@@ -981,7 +981,7 @@ namespace Unity.Netcode.Tests.PrespawnTests
             cleanupData = clientGhostCleanupComponentQuery.GetSingleton<SubSceneWithGhostCleanup>();
             Assert.AreEqual(1, cleanupData.Streaming);
 
-            for (int i = 0; i < 6; i++)
+            for (int i = 0; i < 7; i++)
                 testWorld.Tick();
 
             // Verify client has latest prespawn ghost data
@@ -1047,7 +1047,7 @@ namespace Unity.Netcode.Tests.PrespawnTests
             testWorld.Connect();
             testWorld.GoInGame();
 
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 5; i++)
             {
                 testWorld.Tick();
             }

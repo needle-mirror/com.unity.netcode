@@ -2,6 +2,7 @@ using NUnit.Framework;
 using Unity.Netcode.Analytics;
 using Unity.Netcode.Editor;
 using Unity.Netcode.Editor.Analytics;
+using UnityEngine;
 
 namespace Unity.Netcode.Tests
 {
@@ -9,6 +10,7 @@ namespace Unity.Netcode.Tests
     {
         class SessionState
         {
+            [SetUp]
             [TearDown]
             public void SetUp()
             {
@@ -66,6 +68,24 @@ namespace Unity.Netcode.Tests
             }
 
             [Test]
+            public void ChangedMiddleValue()
+            {
+                var x = new GhostConfigurationAnalyticsData { id = "41" };
+                var y = new GhostConfigurationAnalyticsData { id = "42" };
+                var z = new GhostConfigurationAnalyticsData { id = "43" };
+                NetCodeAnalytics.StoreGhostComponent(x);
+                NetCodeAnalytics.StoreGhostComponent(y);
+                NetCodeAnalytics.StoreGhostComponent(z);
+                y.importance = 100;
+                NetCodeAnalytics.StoreGhostComponent(y);
+                var res = NetCodeAnalytics.RetrieveGhostComponents();
+                Assert.That(res.Length, Is.EqualTo(3));
+                Assert.That(res[1].id, Is.EqualTo(y.id));
+                Assert.That(res[1].importance, Is.EqualTo(100));
+                Assert.That(res[2].id, Is.EqualTo(z.id));
+            }
+
+            [Test]
             public void MultipleValueCanBeRetrieved()
             {
                 var x = new GhostConfigurationAnalyticsData { id = "42", };
@@ -79,6 +99,44 @@ namespace Unity.Netcode.Tests
             }
         }
 
+        class SpawnCounts
+        {
+            [Test]
+            public void SpawnedGhostsAreCountedOnce([Values(1, 4)] int maxStepsPerFrame)
+            {
+                const int k_SpawnCount = 3;
+                const float k_TickDt = 1f / 60f;
+
+                using var testWorld = new NetCodeTestWorld();
+                NetcodeConfig.Global.ClientServerTickRate.TargetFrameRateMode = ClientServerTickRate.FrameRateMode.BusyWait;
+                NetcodeConfig.Global.ClientServerTickRate.MaxSimulationStepBatchSize = 1;
+                NetcodeConfig.Global.ClientServerTickRate.MaxSimulationStepsPerFrame = maxStepsPerFrame;
+                testWorld.Bootstrap(true);
+                testWorld.CreateGhostCollection(new GameObject("SpawnCountGhost"));
+                testWorld.CreateWorlds(true, 1);
+                testWorld.Connect();
+                testWorld.GoInGame();
+                for (int i = 0; i < 16; ++i)
+                    testWorld.Tick();
+
+                for (int i = 0; i < k_SpawnCount; ++i)
+                    testWorld.SpawnOnServer(0);
+
+                // A large dt runs maxStepsPerFrame server ticks in one frame, before GhostCleanup is added
+                testWorld.Tick(k_TickDt * maxStepsPerFrame);
+                testWorld.TickUntilClientsHaveAllGhosts();
+
+                testWorld.ServerWorld.EntityManager.CompleteAllTrackedJobs();
+                var serverSpawns = testWorld.GetSingleton<GhostSendSystemAnalyticsData>(testWorld.ServerWorld).SpawnAnalytics.Value;
+                Assert.That(serverSpawns.EcsGhostSpawnCount, Is.EqualTo(k_SpawnCount));
+                Assert.That(serverSpawns.GhostObjectSpawnCount, Is.EqualTo(0));
+
+                var clientSpawns = testWorld.GetSingleton<GhostSpawnSystemAnalytics>(testWorld.ClientWorlds[0]);
+                Assert.That(clientSpawns.TotalSpawnCount, Is.EqualTo(k_SpawnCount));
+                Assert.That(clientSpawns.GhostObjectSpawnCount, Is.EqualTo(0));
+            }
+        }
+
         class FieldVerification
         {
             /// <summary>
@@ -89,7 +147,7 @@ namespace Unity.Netcode.Tests
             public void VerifyGhostConfigurationAnalyticsData()
             {
                 var ghostConfigurationAnalyticsDataFields = typeof(GhostConfigurationAnalyticsData).GetFields();
-                Assert.That(ghostConfigurationAnalyticsDataFields.Length, Is.EqualTo(8));
+                Assert.That(ghostConfigurationAnalyticsDataFields.Length, Is.EqualTo(23));
                 Assert.That(ghostConfigurationAnalyticsDataFields[0].Name, Is.EqualTo("id"));
                 Assert.That(ghostConfigurationAnalyticsDataFields[0].FieldType, Is.EqualTo(typeof(string)));
                 Assert.That(ghostConfigurationAnalyticsDataFields[1].Name, Is.EqualTo("ghostMode"));
@@ -106,6 +164,36 @@ namespace Unity.Netcode.Tests
                 Assert.That(ghostConfigurationAnalyticsDataFields[6].FieldType, Is.EqualTo(typeof(int)));
                 Assert.That(ghostConfigurationAnalyticsDataFields[7].Name, Is.EqualTo("maxSendRateHz"));
                 Assert.That(ghostConfigurationAnalyticsDataFields[7].FieldType, Is.EqualTo(typeof(int)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[8].Name, Is.EqualTo("hasOwner"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[8].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[9].Name, Is.EqualTo("supportedGhostModes"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[9].FieldType, Is.EqualTo(typeof(string)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[10].Name, Is.EqualTo("trackInterpolationDelay"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[10].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[11].Name, Is.EqualTo("ghostGroup"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[11].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[12].Name, Is.EqualTo("usePreSerialization"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[12].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[13].Name, Is.EqualTo("useSingleBaseline"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[13].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[14].Name, Is.EqualTo("rollbackPredictedSpawnedGhostState"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[14].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[15].Name, Is.EqualTo("rollbackPredictionOnStructuralChanges"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[15].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[16].Name, Is.EqualTo("snapshotHistorySize"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[16].FieldType, Is.EqualTo(typeof(int)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[17].Name, Is.EqualTo("fullTickSmoothing"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[17].FieldType, Is.EqualTo(typeof(string)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[18].Name, Is.EqualTo("isGhostObject"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[18].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[19].Name, Is.EqualTo("useUniformScale"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[19].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[20].Name, Is.EqualTo("delaySpawning"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[20].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[21].Name, Is.EqualTo("parentReplication"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[21].FieldType, Is.EqualTo(typeof(bool)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[22].Name, Is.EqualTo("skipAutomaticPrefabRegistration"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[22].FieldType, Is.EqualTo(typeof(bool)));
             }
 
             /// <summary>
@@ -116,7 +204,7 @@ namespace Unity.Netcode.Tests
             public void VerifyGhostScaleAnalyticsData()
             {
                 var ghostConfigurationAnalyticsDataFields = typeof(GhostScaleAnalyticsData).GetFields();
-                Assert.That(ghostConfigurationAnalyticsDataFields.Length, Is.EqualTo(12));
+                Assert.That(ghostConfigurationAnalyticsDataFields.Length, Is.EqualTo(14));
                 Assert.That(ghostConfigurationAnalyticsDataFields[0].Name, Is.EqualTo("Settings"));
                 Assert.IsTrue(ghostConfigurationAnalyticsDataFields[0].FieldType.IsValueType);
                 Assert.That(ghostConfigurationAnalyticsDataFields[1].Name, Is.EqualTo("ServerSpawnedGhostCount"));
@@ -141,6 +229,10 @@ namespace Unity.Netcode.Tests
                 Assert.That(ghostConfigurationAnalyticsDataFields[10].FieldType, Is.EqualTo(typeof(int)));
                 Assert.That(ghostConfigurationAnalyticsDataFields[11].Name, Is.EqualTo("NetCodeConfigCount"));
                 Assert.That(ghostConfigurationAnalyticsDataFields[11].FieldType, Is.EqualTo(typeof(int)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[12].Name, Is.EqualTo("GhostObjectSpawnCount"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[12].FieldType, Is.EqualTo(typeof(int)));
+                Assert.That(ghostConfigurationAnalyticsDataFields[13].Name, Is.EqualTo("EcsGhostSpawnCount"));
+                Assert.That(ghostConfigurationAnalyticsDataFields[13].FieldType, Is.EqualTo(typeof(int)));
 
                 var playmodeSettingsFields = ghostConfigurationAnalyticsDataFields[0].FieldType.GetFields();
                 Assert.That(playmodeSettingsFields.Length, Is.EqualTo(7));

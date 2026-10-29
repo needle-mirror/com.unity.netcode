@@ -293,7 +293,6 @@ namespace Unity.Netcode.Tests
             using var testWorld = new NetCodeTestWorld();
             testWorld.Bootstrap(true, typeof(PredictedScaleGrowthSystem));
             SetupAndSpawn(testWorld, typeof(PostTransformMatrix3DScaleVariant), GhostMode.Predicted);
-            testWorld.TickMultiple(k_PredictedSettleTicks);
 
             for (var i = 0; i < k_PredictedSettleTicks; i++)
             {

@@ -7,6 +7,7 @@ using UnityEngine.UIElements;
 
 namespace Unity.Netcode.Editor
 {
+#if !UNITY_7000_0_OR_NEWER
     /// <summary>Decorator that draws Netcode related data into the DOTS Hierarchy VisualElements.</summary>
     class DotsHierarchyItemDecorator : IHierarchyItemDecorator
     {
@@ -103,6 +104,7 @@ namespace Unity.Netcode.Editor
             }
         }
     }
+#endif
 
     /// <summary>Draws Netcode related data onto the Hierarchy Window.</summary>
     [InitializeOnLoad]

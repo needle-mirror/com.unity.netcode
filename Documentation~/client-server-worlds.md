@@ -1,10 +1,10 @@
 # Client and server worlds networking model
 
-Understand how Netcode for Entities separates gameplay into client and server worlds, and how to control, create, and update those worlds.
+Understand how Unity Netcode separates gameplay into client and server worlds, and how to control, create, and update those worlds.
 
-Netcode for Entities uses a client-server model that separates client and server logic into distinct [worlds](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-worlds.html): a client world and a server world. The concept of worlds is inherited from Unity's Entity Component System (ECS), and refers to a collection of [entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-entities.html) and [systems](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-systems.html) arranged into [system groups](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/systems-update-order.html). A client-hosted game can also combine both roles into a single world, as described in [Single-world host](single-world-host-mode.md). In addition to the client and server worlds, Netcode for Entities supports [thin clients](testing/thin-clients.md) that you can use to test your game during development.
+Unity Netcode uses a client-server model that separates client and server logic into distinct [worlds](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-worlds.html): a client world and a server world. The concept of worlds is inherited from Unity's Entity Component System (ECS), and refers to a collection of [entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-entities.html) and [systems](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/concepts-systems.html) arranged into [system groups](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/systems-update-order.html). A client-hosted game can also combine both roles into a single world, as described in [Single-world host](single-world-host-mode.md). In addition to the client and server worlds, Unity Netcode supports [thin clients](testing/thin-clients.md) that you can use to test your game during development.
 
-This page explains how to control which systems run in each world, how the default bootstrap creates the client and server worlds and how to customize that flow, how the client and server update loops differ, and how to migrate between worlds without losing the connection state. All the [network topologies](network-topologies.md) that Netcode for Entities supports use some variant of client and server worlds.
+This page explains how to control which systems run in each world, how the default bootstrap creates the client and server worlds and how to customize that flow, how the client and server update loops differ, and how to migrate between worlds without losing the connection state. All the [network topologies](network-topologies.md) that Unity Netcode supports use some variant of client and server worlds.
 
 ## Configure system creation and updates
 
@@ -25,7 +25,7 @@ If you examine the `WorldSystemFilter` attribute on [`GhostInputSystemGroup`](xr
 
 Use the [`WorldSystemFilter`](xref:Unity.Entities.WorldSystemFilter) attribute to specify the world types that the system belongs to in more detail.
 
-When a world is created, you can tag it with specific [`WorldFlags`](xref:Unity.Entities.WorldFlags) that Netcode for Entities uses to distinguish between worlds, for example to apply filtering and update logic.
+When a world is created, you can tag it with specific [`WorldFlags`](xref:Unity.Entities.WorldFlags) that Unity Netcode uses to distinguish between worlds, for example to apply filtering and update logic.
 
 Use `WorldSystemFilter` to declare, at compile time, which of the following world types your system belongs to:
 
@@ -40,9 +40,9 @@ In the following example, `MySystem` is defined such that it's only present for 
 
 ## Create client and server worlds with bootstrapping
 
-When you add Netcode for Entities to your project, the default [`ClientServerBootstrap` class](xref:Unity.Netcode.ClientServerBootstrap) is added to the project. This bootstrapping class configures and creates the server and client worlds at runtime when your game starts, or when you enter Play mode in the Unity Editor. The default bootstrap creates the client and server worlds automatically at startup.
+When you add Unity Netcode to your project, the default [`ClientServerBootstrap` class](xref:Unity.Netcode.ClientServerBootstrap) is added to the project. This bootstrapping class configures and creates the server and client worlds at runtime when your game starts, or when you enter Play mode in the Unity Editor. The default bootstrap creates the client and server worlds automatically at startup.
 
-`ClientServerBootstrap` uses the same bootstrapping flows that [Entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/index.html) defines, which means that new worlds are populated using all the systems defined by the relevant world filtering set, such as the `[WorldSystemFilter(...)]` attributes you define, the `WorldSystemFilterFlags` rules your systems inherit, and other attributes like `DisableAutoCreation`. Netcode for Entities also injects many systems and groups automatically.
+`ClientServerBootstrap` uses the same bootstrapping flows that [Entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/index.html) defines, which means that new worlds are populated using all the systems defined by the relevant world filtering set, such as the `[WorldSystemFilter(...)]` attributes you define, the `WorldSystemFilterFlags` rules your systems inherit, and other attributes like `DisableAutoCreation`. Unity Netcode also injects many systems and groups automatically.
 
 This automatic world creation is most useful when you work in the Editor and enter Play mode with your game scene open, because it allows immediate Editor iteration testing of your multiplayer game. However, in a standalone game where you typically want a front-end menu, you might want to delay world creation or choose which Netcode worlds to spawn.
 
@@ -76,7 +76,7 @@ The server always updates on a fixed timestep to provide a baseline level of det
 
 The fixed update doesn't use the [standard Unity update frequency](https://docs.unity3d.com/Manual/class-TimeManager.html), nor the physics system **Fixed Timestep** frequency. It uses its own `ClientServerTickRate.SimulationTickRate` frequency. If `Unity.Physics` is in use, its timestep must be an integer multiple of this frequency. Refer to `ClientServerTickRate.PredictedFixedStepSimulationTickRatio`.
 
-Clients update at a dynamic timestep, except for [prediction code](intro-to-prediction.md), which always runs at the same fixed timestep as the server to maintain a deterministic relationship between the two simulations. To understand how prediction is handled for refresh rates that aren't in sync with full ticks, refer to [partial ticks](intro-to-prediction.md#partial-ticks).
+Clients update at a dynamic timestep, except for [prediction code](intro-to-prediction.md), which always runs at the same fixed timestep as the server to maintain a deterministic relationship between the two simulations. To understand how prediction is handled for refresh rates that aren't in sync with full ticks, refer to [partial ticks](intro-to-prediction.md#partial-ticks) and [full ticks only](intro-to-prediction.md#full-ticks-only).
 
 ### Configure the server fixed update loop
 

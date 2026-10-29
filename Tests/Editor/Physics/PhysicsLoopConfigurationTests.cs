@@ -1,3 +1,4 @@
+#pragma warning disable CS0618 // PredictionLoopUpdateMode is deprecated, but its RequirePredictedGhost opt-in still needs coverage.
 using System;
 using NUnit.Framework;
 using Unity.Collections;
@@ -173,14 +174,6 @@ namespace Unity.Netcode.Physics.Tests
             }
         }
 
-        internal enum PhysicsRunMode
-        {
-            RequirePredictedGhost = 0,
-            EnableLagCompensation = 1,
-            RequirePhysicsEntities = 2,
-            AlwaysRun = 3,
-        }
-
         [Test]
         public void CommandBufferSystems_AreUpdateMultipleTimes()
         {
@@ -246,118 +239,118 @@ namespace Unity.Netcode.Physics.Tests
             }
         }
 
-        [Test]
-        public void EnablePhysicToRunWithoutPredictedGhosts([Values]PredictionLoopUpdateMode loopMode,
-            [Values]PhysicsRunMode physicsRunMode)
+        [Test(Description = "Physics steps on every prediction tick unless UserControlled, whether the run mode is set project-wide or as a scene override, with only a non-predicted physics ghost.")]
+        public void PhysicsRunMode_WithoutPredictedGhosts_RunsPerMode([Values] PredictionLoopUpdateMode loopMode,
+            [Values(PhysicGroupRunMode.AlwaysRun, PhysicGroupRunMode.InheritOrAuto, PhysicGroupRunMode.UserControlled)] PhysicGroupRunMode runMode,
+            [Values] bool lagCompensation,
+            [Values] bool sceneOverride)
         {
-            using (var testWorld = new NetCodeTestWorld())
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.TestSpecificAdditionalAssemblies.Add("Unity.NetCode.Physics,");
+            testWorld.TestSpecificAdditionalAssemblies.Add("Unity.Physics,");
+            testWorld.Bootstrap(true, typeof(PhysicCheck), typeof(PredictedCheck));
+
+            //Static ghost
+            var cubeGameObject = new GameObject();
+            cubeGameObject.name = "StaticGeo";
+            cubeGameObject.isStatic = true;
+            cubeGameObject.AddComponent<UnityEngine.BoxCollider>().size = new Vector3(1,1,1);
+            Assert.IsTrue(testWorld.CreateGhostCollection(cubeGameObject));
+
+            // A scene override takes precedence, so give the project the other run mode.
+            PhysicGroupRunMode projectRunMode;
+            PhysicGroupRunMode effectiveRunMode;
+            if (runMode == PhysicGroupRunMode.InheritOrAuto)
             {
-                testWorld.TestSpecificAdditionalAssemblies.Add("Unity.NetCode.Physics,");
-                testWorld.TestSpecificAdditionalAssemblies.Add("Unity.Physics,");
-                testWorld.Bootstrap(true, typeof(PhysicCheck), typeof(PredictedCheck));
-
-                //Static ghost
-                var cubeGameObject = new GameObject();
-                cubeGameObject.name = "StaticGeo";
-                cubeGameObject.isStatic = true;
-                cubeGameObject.AddComponent<UnityEngine.BoxCollider>().size = new Vector3(1,1,1);
-
-                Assert.IsTrue(testWorld.CreateGhostCollection(cubeGameObject));
-                testWorld.CreateWorlds(true, 1);
-                var world = testWorld.ServerWorld;
-
-
-                if (loopMode == PredictionLoopUpdateMode.AlwaysRun)
-                {
-                    var clientTickRate = testWorld.TryGetSingletonEntity<ClientTickRate>(testWorld.ClientWorlds[0]);
-                    var tickRate = NetworkTimeSystem.DefaultClientTickRate;
-                    tickRate.PredictionLoopUpdateMode = PredictionLoopUpdateMode.AlwaysRun;
-                    testWorld.ClientWorlds[0].EntityManager.SetComponentData(clientTickRate, tickRate);
-                }
-
-                if (physicsRunMode == PhysicsRunMode.EnableLagCompensation)
-                {
-                    //for client we need to set the history size
-                    testWorld.ClientWorlds[0].EntityManager.AddComponentData(testWorld.ClientWorlds[0].EntityManager.CreateEntity(), new LagCompensationConfig
-                    {
-                        ServerHistorySize = 0,
-                        ClientHistorySize = 1
-                    });
-                    testWorld.ServerWorld.EntityManager.AddComponentData(testWorld.ServerWorld.EntityManager.CreateEntity(), new LagCompensationConfig());
-                }
-                else if(physicsRunMode != PhysicsRunMode.RequirePredictedGhost)
-                {
-                    var clientConfig = testWorld.ClientWorlds[0].EntityManager.CreateEntity(typeof(PhysicsGroupConfig));
-                    testWorld.ClientWorlds[0].EntityManager.SetComponentData(clientConfig, new PhysicsGroupConfig
-                    {
-                        PhysicsRunMode = physicsRunMode == PhysicsRunMode.RequirePhysicsEntities ? PhysicGroupRunMode.LagCompensationEnabledOrAnyPhysicsEntities : PhysicGroupRunMode.AlwaysRun
-                    });
-                    var serverConfig = testWorld.ServerWorld.EntityManager.CreateEntity(typeof(PhysicsGroupConfig));
-                    testWorld.ServerWorld.EntityManager.SetComponentData(serverConfig, new PhysicsGroupConfig
-                    {
-                        PhysicsRunMode = physicsRunMode == PhysicsRunMode.RequirePhysicsEntities ? PhysicGroupRunMode.LagCompensationEnabledOrAnyPhysicsEntities : PhysicGroupRunMode.AlwaysRun
-                    });
-                }
-
-                testWorld.Connect();
-                testWorld.GoInGame();
-                //TODO we can add more coverage but the logic itself is simple enough to no justify adding more combinations
-                //create the non replicated world static geometry entity.
-                testWorld.SpawnOnServer(0);
-                //var dynamicEnt = testWorld.SpawnOnServer(1);
-                for(int i=0;i<64;++i)
-                    testWorld.Tick();
-
-                //On the server the loopMode setting does not matter.
-                if (physicsRunMode == PhysicsRunMode.EnableLagCompensation)
-                {
-                    Assert.IsTrue(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(testWorld.ServerWorld).LatestStoredTick.IsValid, "history must be recorded on the server, even without ghost");
-                    Assert.AreEqual(testWorld.GetNetworkTime(testWorld.ServerWorld).ServerTick, testWorld.ServerWorld.GetExistingSystemManaged<PhysicCheck>().lastTick);
-                }
-                if (physicsRunMode == PhysicsRunMode.RequirePredictedGhost)
-                {
-                    Assert.IsFalse(testWorld.ServerWorld.GetExistingSystemManaged<PhysicCheck>().lastTick.IsValid);
-                }
-                else
-                {
-                    Assert.AreEqual(testWorld.GetNetworkTime(testWorld.ServerWorld).ServerTick, testWorld.ServerWorld.GetExistingSystemManaged<PhysicCheck>().lastTick);
-                }
-                //On the client if the loopMode is set to RunOnlyWhenPredictedGhostArePresent, the prediction loop does not run
-                //in case no predicted ghost is present. And so, no history should be recorded, nor physics loop run, nor prediction has run
-                var clientNetworkTime = testWorld.GetNetworkTime(testWorld.ClientWorlds[0]);
-                if (loopMode == PredictionLoopUpdateMode.RequirePredictedGhost)
-                {
-                    Assert.AreEqual(0,clientNetworkTime.PredictedTickIndex);
-                    Assert.IsFalse(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(testWorld.ClientWorlds[0]).LatestStoredTick.IsValid, "history should not be recorded without ghost because prediction loop does not run");
-                    Assert.IsFalse(testWorld.ClientWorlds[0].GetExistingSystemManaged<PredictedCheck>().lastTick.IsValid);
-                    // no need to test further conditions
-                    return;
-                }
-                //if the loopMode is set to AlwaysRun, the prediction loop should have run
-                Assert.Greater(clientNetworkTime.PredictedTickIndex, 0);
-                var time = testWorld.GetNetworkTime(testWorld.ClientWorlds[0]);
-                Assert.IsTrue(testWorld.ClientWorlds[0].GetExistingSystemManaged<PredictedCheck>().lastTick == time.ServerTick);
-
-                // when lag compensation is set, physics however run only once, for firsttimepredicted tick condition only, that it is partially
-                //   incorrect in case we have high-frequency physics loop, because physics should be able to run also for partial ticks in case
-                //   on the client. But, does it make sense running the physics loop in that case, if there is nothing to actually predict? (everything
-                //   is kinematic and driven by server). Looks to me no, so the behaviour seems fine.
-                if(time.IsPartialTick)
-                    time.ServerTick.Decrement();
-                if (physicsRunMode == PhysicsRunMode.EnableLagCompensation)
-                {
-                    Assert.IsTrue(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(testWorld.ClientWorlds[0]).LatestStoredTick.IsValid, "history should be recorded when lag compensation is enabled");
-                    Assert.IsTrue(testWorld.ClientWorlds[0].GetExistingSystemManaged<PhysicCheck>().lastTick == time.ServerTick);
-                }
-                else if(physicsRunMode == PhysicsRunMode.RequirePredictedGhost)
-                {
-                    Assert.IsFalse(testWorld.ClientWorlds[0].GetExistingSystemManaged<PhysicCheck>().lastTick == time.ServerTick);
-                }
-                else
-                {
-                    Assert.IsTrue(testWorld.ClientWorlds[0].GetExistingSystemManaged<PhysicCheck>().lastTick == time.ServerTick);
-                }
+                projectRunMode = sceneOverride ? PhysicGroupRunMode.UserControlled : PhysicGroupRunMode.InheritOrAuto;
+                effectiveRunMode = sceneOverride ? PhysicGroupRunMode.UserControlled : PhysicGroupRunMode.AlwaysRun;
             }
+            else
+            {
+                projectRunMode = sceneOverride
+                    ? runMode == PhysicGroupRunMode.UserControlled ? PhysicGroupRunMode.AlwaysRun : PhysicGroupRunMode.UserControlled
+                    : runMode;
+                effectiveRunMode = runMode;
+            }
+
+            // The test world installs its own NetcodeConfig.Global.
+            NetcodeConfig.Global.PhysicsRunMode = projectRunMode;
+            testWorld.CreateWorlds(true, 1, tickWorldAfterCreation: false);
+
+            {
+                var clientTickRate = testWorld.TryGetSingletonEntity<ClientTickRate>(testWorld.ClientWorlds[0]);
+                var tickRate = NetworkTimeSystem.DefaultClientTickRate;
+                tickRate.PredictionLoopUpdateMode = loopMode;
+                testWorld.ClientWorlds[0].EntityManager.SetComponentData(clientTickRate, tickRate);
+            }
+
+            if (lagCompensation)
+            {
+                //for client we need to set the history size
+                testWorld.ClientWorlds[0].EntityManager.AddComponentData(testWorld.ClientWorlds[0].EntityManager.CreateEntity(), new LagCompensationConfig
+                {
+                    ServerHistorySize = 0,
+                    ClientHistorySize = 1
+                });
+                testWorld.ServerWorld.EntityManager.AddComponentData(testWorld.ServerWorld.EntityManager.CreateEntity(), new LagCompensationConfig());
+            }
+
+            if (sceneOverride && runMode != PhysicGroupRunMode.InheritOrAuto)
+            {
+                foreach (var world in new[] { testWorld.ServerWorld, testWorld.ClientWorlds[0] })
+                    world.EntityManager.AddComponentData(world.EntityManager.CreateEntity(), new PhysicsGroupConfig { PhysicsRunMode = runMode });
+            }
+
+            testWorld.Connect();
+            testWorld.GoInGame();
+            //create the non replicated world static geometry entity.
+            testWorld.SpawnOnServer(0);
+            for(int i=0;i<64;++i)
+                testWorld.Tick();
+
+            // The scene override exists before the first update, so netcode never moves the physics systems under an effective UserControlled.
+            var physicsMoved = effectiveRunMode != PhysicGroupRunMode.UserControlled;
+            foreach (var world in new[] { testWorld.ServerWorld, testWorld.ClientWorlds[0] })
+            {
+                var predictedFixedGroup = world.GetExistingSystemManaged<PredictedFixedStepSimulationSystemGroup>();
+                Assert.AreEqual(physicsMoved, predictedFixedGroup.GetAllSystems().Contains(world.GetExistingSystem<PhysicsSystemGroup>()), $"[{world.Name}] PhysicsSystemGroup moved into the prediction loop");
+            }
+            // Unity Physics then runs on its own in the FixedStepSimulationSystemGroup, outside netcode's control.
+            if (!physicsMoved)
+                return;
+
+            //On the server the loopMode setting does not matter.
+            var serverTick = testWorld.GetNetworkTime(testWorld.ServerWorld).ServerTick;
+            var serverPhysicsTick = testWorld.ServerWorld.GetExistingSystemManaged<PhysicCheck>().lastTick;
+            Assert.AreEqual(serverTick, serverPhysicsTick, "server physics must run");
+            if (lagCompensation)
+                Assert.IsTrue(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(testWorld.ServerWorld).LatestStoredTick.IsValid, "history must be recorded on the server, even without ghost");
+
+            //On the client if the loopMode is set to RequirePredictedGhost, the prediction loop does not run
+            //in case no predicted ghost is present. And so, no history should be recorded, nor physics loop run, nor prediction has run
+            var clientWorld = testWorld.ClientWorlds[0];
+            var clientTime = testWorld.GetNetworkTime(clientWorld);
+            var clientPhysicsTick = clientWorld.GetExistingSystemManaged<PhysicCheck>().lastTick;
+            if (loopMode == PredictionLoopUpdateMode.RequirePredictedGhost)
+            {
+                Assert.AreEqual(0, clientTime.PredictedTickIndex);
+                Assert.IsFalse(clientWorld.GetExistingSystemManaged<PredictedCheck>().lastTick.IsValid, "prediction must not run");
+                Assert.IsFalse(clientPhysicsTick.IsValid, "client physics must not run without the prediction loop");
+                if (lagCompensation)
+                    Assert.IsFalse(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(clientWorld).LatestStoredTick.IsValid, "history should not be recorded without ghost because prediction loop does not run");
+                return;
+            }
+
+            //if the loopMode is set to AlwaysRun, the prediction loop should have run
+            Assert.Greater(clientTime.PredictedTickIndex, 0);
+            Assert.AreEqual(clientTime.ServerTick, clientWorld.GetExistingSystemManaged<PredictedCheck>().lastTick, "prediction must run");
+            // Physics only runs for full ticks.
+            var lastFullTick = clientTime.ServerTick;
+            if (clientTime.IsPartialTick)
+                lastFullTick.Decrement();
+            Assert.AreEqual(lastFullTick, clientPhysicsTick, "client physics must run");
+            if (lagCompensation)
+                Assert.IsTrue(testWorld.GetSingleton<PhysicsWorldHistorySingleton>(clientWorld).LatestStoredTick.IsValid, "history should be recorded when lag compensation is enabled");
         }
     }
 }

@@ -50,20 +50,20 @@ namespace Unity.Netcode.Tests
                 var client = PredictionCallbackHelper.ClientInstances.First(g => g.Ghost.World != testWorld.ServerWorld);
                 Assert.NotNull(client);
 
-                Assert.AreEqual(321, server.Ghost.GhostTransform.Value.Position.x);
+                Assert.AreEqual(321, server.Ghost.GhostTransform.Read().Position.x);
 
                 Assert.IsTrue(testWorld.ServerWorld.EntityManager.HasComponent<LocalTransform>(server.Ghost.Entity));
                 bool expectedSent = withVariant || (sendTypeToTest & GhostSendType.OnlyPredictedClients) == 0;
-                Assert.AreEqual(expectedSent ? 0 : 321, client.Ghost.GhostTransform.Value.Position.x);
+                Assert.AreEqual(expectedSent ? 0 : 321, client.Ghost.GhostTransform.Read().Position.x);
                 Assert.IsTrue(testWorld.ClientWorlds[0].EntityManager.HasComponent<LocalTransform>(client.Ghost.Entity));
 
                 if ((sendTypeToTest & GhostSendType.OnlyPredictedClients) != 0)
                 {
-                    Assert.AreEqual(0.5f, client.Ghost.GhostTransform.Value.Rotation.value.x);
+                    Assert.AreEqual(0.5f, client.Ghost.GhostTransform.Read().Rotation.value.x);
                 }
                 else if ((sendTypeToTest & GhostSendType.OnlyInterpolatedClients) != 0)
                 {
-                    Assert.AreEqual(0, client.Ghost.GhostTransform.Value.Rotation.value.x);
+                    Assert.AreEqual(0, client.Ghost.GhostTransform.Read().Rotation.value.x);
                 }
 
                 GameObject.Destroy(server.gameObject);

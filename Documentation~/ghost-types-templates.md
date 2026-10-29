@@ -1,10 +1,10 @@
 # Ghost type templates
 
-Netcode for Entities has default templates that define how ghost component types are handled during [baking](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/baking-overview.html) and serialization. You can also [create your own templates](#defining-additional-templates) to register additional types.
+Unity Netcode has default templates that define how ghost component types are handled during [baking](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/baking-overview.html) and serialization. You can also [create your own templates](#defining-additional-templates) to register additional types.
 
 ## Supported types
 
-By default, Netcode for Entities has serialization templates for the following types:
+By default, Unity Netcode has serialization templates for the following types:
 
 * `bool`
 * `Entity`
@@ -44,7 +44,7 @@ Fields such as the following:
 Must provide a helper method, named `{MyFieldName}Ref`, to safely fetch `ref` access in a safe context, as follows:
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/ghost-types-templates.cs#UnsafeHelperMethod)]
 
-Without the helper method, you will get compiler errors because Netcode for Entities can't access its unsafe fields.
+Without the helper method, you will get compiler errors because Unity Netcode can't access its unsafe fields.
 
 ### Types that support reporting of prediction errors
 
@@ -139,7 +139,7 @@ The main reasons are:
 
 ## How types are serialized
 
-Netcode for Entities serialize the supported types over the network by using either bit-packing (packed format) or the
+Unity Netcode serialize the supported types over the network by using either bit-packing (packed format) or the
 "un-packed" (full bits) format.
 
 #### packed vs unpacked format
@@ -181,7 +181,7 @@ different states are written to.
 Example that works with input commands, RPCs, components, and buffers:
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/ghost-types-templates.cs#Union)]
 
-> Netcode for Entities doesn't perform any checks to verify that the union member struct you marked as replicated is the one with the largest size, nor that you used `SendData = false` on the others. You must verify this yourself.
+> Unity Netcode doesn't perform any checks to verify that the union member struct you marked as replicated is the one with the largest size, nor that you used `SendData = false` on the others. You must verify this yourself.
 > It's recommend that you write a [serializer template](#defining-additional-templates) for your unions, which may allow you to circumvent most of the above limitations.
 
 ### Serialization in snapshot
@@ -214,7 +214,7 @@ the last state change-mask acked by the client (for the given entity).
 **Component data**
 
 The component data is always delta compressed, either against the "zero" baseline or up to 3 acked snapshot packet by the client.
-That means all fields are going to be `packed` using the `StreamCompressionModel` (so huffman/golomb compressed). Netcode for Entities uses a predictive-delta compression
+That means all fields are going to be `packed` using the `StreamCompressionModel` (so huffman/golomb compressed). Unity Netcode uses a predictive-delta compression
 using up to 3 baseline to predict the next value and compute delta encode the field value against that.
 
 The change masks are used to explicitly skip fields was value were identical to the current baseline;
@@ -365,7 +365,7 @@ namespace Generated
 }
 ```
 
-The recommended pattern for assigning the `#templateid` is `CustomNamespace.CustomTemplateFileName`. All default Netcode for Entities templates use an internal ID (not present in the template) with the format `NetCode.GhostSnapshotValueXXX.cs`.
+The recommended pattern for assigning the `#templateid` is `CustomNamespace.CustomTemplateFileName`. All default Unity Netcode templates use an internal ID (not present in the template) with the format `NetCode.GhostSnapshotValueXXX.cs`.
 
 For more information about template formatting, refer to the documentation in the `SourceGenerator/Documentation` folder, or reference other template files in `Editor/Templates/DefaultTypes`.
 
@@ -430,7 +430,7 @@ As when using any template registration like this, you need to be careful to spe
 
 ### Registering a template
 
-You can register a template with Netcode for Entities by implementing a partial class, [`UserDefinedTemplates`](xref:Unity.Netcode.Generators.UserDefinedTemplates), and then injecting it into the `Unity.NetCode` package using an [Assembly Definition Reference](https://docs.unity3d.com/Documentation/Manual/class-AssemblyDefinitionReferenceImporter.html).
+You can register a template with Unity Netcode by implementing a partial class, [`UserDefinedTemplates`](xref:Unity.Netcode.Generators.UserDefinedTemplates), and then injecting it into the `Unity.NetCode` package using an [Assembly Definition Reference](https://docs.unity3d.com/Documentation/Manual/class-AssemblyDefinitionReferenceImporter.html).
 
 The partial implementation must define the method `RegisterTemplates` and add a new `TypeRegistry` entry (or entries). The class must also exist inside the `Unity.Netcode.Generators` namespace. Refer to the following example.
 

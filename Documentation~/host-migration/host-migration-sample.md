@@ -1,12 +1,12 @@
 # Host migration in Asteroids
 
-This sample demonstrates an implementation of [host migration](host-migration.md) in Netcode for Entities using the Asteroids sample as a base.
+This sample demonstrates an implementation of [host migration](host-migration.md) in Unity Netcode using the Asteroids sample as a base.
 
-For more general information about host migration in Netcode for Entities, refer to the [host migration page](host-migration.md).
+For more general information about host migration in Unity Netcode, refer to the [host migration page](host-migration.md).
 
 ## Requirements
 
-* The Asteroids sample project requires Unity 6 (at least 6.0.23f1), because it uses new features in both the [Dedicated Server](https://docs.unity3d.com/Packages/com.unity.dedicated-server@latest?subfolder=/manual/index.html) and [Multiplayer Play Mode](https://docs-multiplayer.unity3d.com/mppm/current/about/) packages. The host migration API itself, however, works in Unity 2022.3 like the Netcode for Entities package itself does.
+* The Asteroids sample project requires Unity 6 (at least 6.0.23f1), because it uses new features in both the [Dedicated Server](https://docs.unity3d.com/Packages/com.unity.dedicated-server@latest?subfolder=/manual/index.html) and [Multiplayer Play Mode](https://docs-multiplayer.unity3d.com/mppm/current/about/) packages. The host migration API itself, however, works in Unity 2022.3 like the Unity Netcode package itself does.
 * This sample project needs to be linked to a project in the Unity Cloud Dashboard. It needs to be configured to use [Player Authentication](https://docs.unity.com/ugs/en-us/manual/authentication/manual/get-started), [Relay](https://docs.unity.com/ugs/en-us/manual/relay/manual/get-started), and [Lobby](https://docs.unity.com/ugs/en-us/manual/lobby/manual/get-started) services.
 
 ## Start the sample from the front-end scene

@@ -197,6 +197,35 @@ namespace Unity.Netcode.Tests
         }
     }
 
+    /// <summary>Incremental input (think mouse deltas): each gather adds to the struct, so when gathering starts the struct must hold what the previous gather left in it, whatever the prediction loop did in between.</summary>
+    [UpdateInGroup(typeof(GhostInputSystemGroup))]
+    [DisableAutoCreation]
+    internal partial class IncrementalGatherInputsSystem : SystemBase
+    {
+        public int PartialFrames;
+        int m_LastGathered; // the test's own record, so the check doesn't trust the input buffer. One owned ghost in this test.
+        bool m_HasGathered;
+        protected override void OnCreate()
+        {
+            RequireForUpdate<InputComponentData>();
+            RequireForUpdate<NetworkStreamInGame>();
+        }
+        protected override void OnUpdate()
+        {
+            var networkTime = SystemAPI.GetSingleton<NetworkTime>();
+            if (networkTime.IsPartialTick)
+                PartialFrames++;
+            foreach (var inputData in SystemAPI.Query<RefRW<InputComponentData>>().WithAll<GhostOwnerIsLocal>())
+            {
+                if (m_HasGathered)
+                    Assert.AreEqual(m_LastGathered, inputData.ValueRO.Horizontal, $"gathering on {networkTime.ServerTick.ToFixedString()} (fraction {networkTime.ServerTickFraction}) should continue from the value the previous gather left");
+                inputData.ValueRW.Horizontal += 1;
+                m_LastGathered = inputData.ValueRO.Horizontal;
+                m_HasGathered = true;
+            }
+        }
+    }
+
     [DisableAutoCreation]
     [UpdateInGroup(typeof(PredictedSimulationSystemGroup))]
     internal partial class ProcessInputsSystem : SystemBase
@@ -343,6 +372,37 @@ namespace Unity.Netcode.Tests
             //.
             var clientNetTime = testWorld.GetSingleton<NetworkTime>(testWorld.ClientWorlds[0]);
             Assert.AreEqual(clientNetTime.EffectiveInputLatencyTicks, (uint)forcedInputLatency, "EffectiveForcedInputLatencyTicks");
+        }
+
+        [Test(Description = "Incremental inputs add to the input struct each frame, so before gathering the struct must hold the value the previous gather left. With partial ticks the partial tick restores it; without them (FullTicksOnly) the loop stops at the last full tick, leaving the struct behind the newest gathered input, so it has to be restored before gathering.")]
+        public void InputComponentData_IncrementalGather_StartsFromInputTargetTick([Values] NetcodeConfig.PartialTickMode partialTickMode)
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(true, typeof(IncrementalGatherInputsSystem));
+
+            var ghostGameObject = new GameObject();
+            ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new InputComponentDataConverter();
+            var ghostConfig = ghostGameObject.AddComponent<GhostAuthoringComponent>();
+            ghostConfig.DefaultGhostMode = GhostMode.OwnerPredicted;
+            ghostConfig.HasOwner = true;
+            ghostConfig.SupportAutoCommandTarget = true;
+            Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
+            testWorld.SetPartialTickMode(partialTickMode);
+            testWorld.CreateWorlds(true, 1);
+            // two thirds of a tick per frame: every cycle has frames ending between two ticks, and a full tick frame right after one, where the struct is behind the newest gathered input
+            const float FrameTime = 1f / 90f;
+            testWorld.Connect(FrameTime, maxSteps: 32);
+            testWorld.GoInGame();
+
+            var clientConnectionEnt = testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ClientWorlds[0]);
+            var netId = testWorld.ClientWorlds[0].EntityManager.GetComponentData<NetworkId>(clientConnectionEnt).Value;
+            var serverEnt = testWorld.SpawnOnServer(ghostGameObject);
+            testWorld.ServerWorld.EntityManager.SetComponentData(serverEnt, new GhostOwner { NetworkId = netId });
+            for (int i = 0; i < 96; ++i)
+                testWorld.Tick(FrameTime);
+
+            Assert.AreNotEqual(Entity.Null, testWorld.TryGetSingletonEntity<InputComponentData>(testWorld.ClientWorlds[0]), "Sanity!");
+            Assert.That(testWorld.ClientWorlds[0].GetExistingSystemManaged<IncrementalGatherInputsSystem>().PartialFrames, Is.GreaterThan(0), "test setup issue: no frame ended between two ticks, so the restore before gathering wasn't exercised");
         }
 
         /* Validate that remote predicted input is properly synchronized when input fields are

@@ -16,7 +16,7 @@ Therefore, importance is determined at the ghost chunk level, not on each instan
 Several factors determine the importance of each ghost chunk:
 
 * You can specify the base [`GhostAuthoringComponent.Importance`](xref:Unity.Netcode.GhostAuthoringComponent.Importance) per ghost type.
-    * Netcode for Entities multiplies this base importance value by `ticksSinceLastSent` (not `ticksSinceLastAcked`), as well as other modifiers such as [`GhostSendSystemData.IrrelevantImportanceDownScale`](xref:Unity.Netcode.GhostSendSystemData.IrrelevantImportanceDownScale) and [`GhostSendSystemData.FirstSendImportanceMultiplier`](xref:Unity.Netcode.GhostSendSystemData.FirstSendImportanceMultiplier).
+    * Unity Netcode multiplies this base importance value by `ticksSinceLastSent` (not `ticksSinceLastAcked`), as well as other modifiers such as [`GhostSendSystemData.IrrelevantImportanceDownScale`](xref:Unity.Netcode.GhostSendSystemData.IrrelevantImportanceDownScale) and [`GhostSendSystemData.FirstSendImportanceMultiplier`](xref:Unity.Netcode.GhostSendSystemData.FirstSendImportanceMultiplier).
 * You can also supply your own method to scale importance on a per-chunk, per-connection basis, using [`GhostImportance.BatchScaleImportanceFunction`](xref:Unity.Netcode.GhostImportance.BatchScaleImportanceFunction). For example, this allows you to [deprioritize far away ghosts, in favor of nearby ones](#distance-based-importance).
 * [`GhostAuthoringComponent.MaxSendRate`](xref:Unity.Netcode.GhostAuthoringComponent.MaxSendRate) doesn't directly impact importance values. It's a pre-pass that prevents a ghost chunk from being added to the priority queue at all (for this tick), but is ignored if a structural change occurs on this chunk (so that new spawns and deletions are not delayed).
 
@@ -27,7 +27,7 @@ Once a packet has reached the bandwidth target, the server sends it. The remaini
 
 ### Set up ghost importance scaling
 
-The following is an example of how to set up the built-in distance-based importance scaling in Netcode for Entities. If you want to use a custom importance implementation, you can reuse parts of the built-in solution or replace it with your own.
+The following is an example of how to set up the built-in distance-based importance scaling in Unity Netcode. If you want to use a custom importance implementation, you can reuse parts of the built-in solution or replace it with your own.
 
 #### `GhostImportance`
 
@@ -55,18 +55,18 @@ The `GhostImportanceDataType` is global, static, singleton data that configures 
 
 ### Distance-based importance
 
-The built-in form of importance scaling in Netcode for Entities is distance-based ([`GhostDistanceImportance.Scale`](xref:Unity.Netcode.GhostDistanceImportance)) and uses tiling to group entities into spatial chunks. The `GhostDistanceData` component describes the size and borders of the tiles entities are grouped into.
+The built-in form of importance scaling in Unity Netcode is distance-based ([`GhostDistanceImportance.Scale`](xref:Unity.Netcode.GhostDistanceImportance)) and uses tiling to group entities into spatial chunks. The `GhostDistanceData` component describes the size and borders of the tiles entities are grouped into.
 
 #### Distance-based importance in Asteroids
 
-The [Asteroids sample project](https://github.com/Unity-Technologies/EntityComponentSystemSamples/tree/master/NetcodeSamples/Assets/Samples/Asteroids) uses Netcode for Entities' default scaling implementation. The `LoadLevelSystem` sets up an entity to act as a singleton with `GhostDistanceData` and `GhostImportance` added:
+The [Asteroids sample project](https://github.com/Unity-Technologies/EntityComponentSystemSamples/tree/master/NetcodeSamples/Assets/Samples/Asteroids) uses Unity Netcode's default scaling implementation. The `LoadLevelSystem` sets up an entity to act as a singleton with `GhostDistanceData` and `GhostImportance` added:
 
 [!code-cs[blobs](../../Tests/Editor/DocCodeSamples/optimizations.cs#DistanceBasedImportance)]
 
 >[!NOTE]
 > Again, you must add both singleton components to the same entity.
 
-The [`GhostDistancePartitioningSystem`](xref:Unity.Netcode.GhostDistancePartitioningSystem) then splits all the ghosts in the world into chunks, based on the tile size defined above. Using the configurable component [`GhostConnectionPosition`](xref:Unity.Netcode.GhostConnectionPosition) and the Entities concept of [chunks](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/components-chunk-introducing.html), Netcode for Entities can create spatial partitions that enable the fast culling of entire sets of entities based on distance to the connection's character controller (or other notable object).
+The [`GhostDistancePartitioningSystem`](xref:Unity.Netcode.GhostDistancePartitioningSystem) then splits all the ghosts in the world into chunks, based on the tile size defined above. Using the configurable component [`GhostConnectionPosition`](xref:Unity.Netcode.GhostConnectionPosition) and the Entities concept of [chunks](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/components-chunk-introducing.html), Unity Netcode can create spatial partitions that enable the fast culling of entire sets of entities based on distance to the connection's character controller (or other notable object).
 
 `GhostConnectionPosition` stores the position of a player's entity (`Ship.prefab` in the Asteroids example), which is passed into the `Scale` function via the `GhostSendSystem`, allowing each connection to determine which tiles (chunks) that connection should prioritize.
 
@@ -151,14 +151,14 @@ When preserialization is enabled the server only serializes the ghost once for a
 
 ## Optimization Mode
 
-__Optimization Mode__ is a setting available on the `GhostAuthoringComponent` that changes how often Netcode for Entities resends the `GhostField` on a spawned entity. It has two modes: __Dynamic__ and __Static__.
+__Optimization Mode__ is a setting available on the `GhostAuthoringComponent` that changes how often Unity Netcode resends the `GhostField` on a spawned entity. It has two modes: __Dynamic__ and __Static__.
 
 * __Dynamic__: This is the default setting. Use this when you expect the ghost to change often. The ghost is optimized for a small snapshot size when both changing and not changing.
 * __Static__: Use this when you expect the ghost to change infrequently. The ghost isn't optimized for a small snapshot size when changing, but isn't sent at all when it's not changing.
 
-For example, if you spawn objects that never move, set the __Optimization Mode__ to __Static__ to ensure that Netcode for Entities doesn't resynchronize their Transform.
+For example, if you spawn objects that never move, set the __Optimization Mode__ to __Static__ to ensure that Unity Netcode doesn't resynchronize their Transform.
 
-When a `GhostField` changes, Netcode for Entities sends the changes regardless of the __Optimization Mode__. It just optimizes the number and size of the snapshots sent.
+When a `GhostField` changes, Unity Netcode sends the changes regardless of the __Optimization Mode__. It just optimizes the number and size of the snapshots sent.
 
 ### Limitations with static-optimized ghosts
 

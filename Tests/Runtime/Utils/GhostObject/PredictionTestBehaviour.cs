@@ -6,7 +6,7 @@ namespace Unity.Netcode.Tests
     }
     internal partial class PredictionTestBehaviour : GhostBehaviour
     {
-        GhostComponentRef<PredictionTestBehaviourTestInput> inputRef;
+        GhostInput<PredictionTestBehaviourTestInput> inputRef;
         public int ValueForInput;
 
         public int PredictedValue;
@@ -14,14 +14,14 @@ namespace Unity.Netcode.Tests
         public override void PredictionGatherInput(PredictionGatherInputContext context)
         {
             ValueForInput++;
-            PredictionTestBehaviourTestInput inputData = default;
+            var inputData = inputRef.PrepareToCapture();
             inputData.Value = ValueForInput;
-            inputRef.Value = inputData;
+            inputRef.Capture(inputData);
         }
 
         public override void PredictionUpdate(PredictionUpdateContext context)
         {
-            PredictedValue = this.inputRef.Value.Value;
+            PredictedValue = this.inputRef.GetForCurrentTick().Value;
         }
     }
 }

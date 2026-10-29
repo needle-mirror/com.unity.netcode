@@ -427,42 +427,6 @@ namespace Tests.Editor.UI.Tracing.FilterPanel
             Assert.AreEqual(nameof(NestedRowComponent), row.Q<Label>("name").text);
         }
 
-#if !UNITY_DISABLE_MANAGED_COMPONENTS
-        [Test]
-        public void BindTargetRow_ManagedComponent_ShowsTheInfoBadgeInsteadOfAnEye()
-        {
-            SelectTargets(typeof(ManagedRowComponent));
-
-            var row = BindTargetRow(0);
-            var toggle = row.Q<Button>("toggle");
-            Assert.IsTrue(toggle.ClassListContains(TracingFilterPanelUssClasses.IconInfo));
-            Assert.IsFalse(toggle.ClassListContains(TracingFilterPanelUssClasses.IconVisible));
-            Assert.AreEqual(PickingMode.Ignore, toggle.pickingMode);
-            Assert.AreEqual(TracingFilterPanel.k_TooltipManagedComponent, row.tooltip);
-        }
-
-        [Test]
-        public void TargetsEye_HidesEverythingButManagedComponents_ThenShowsAllAgain()
-        {
-            SelectTargets(typeof(GhostSendSystem), typeof(GhostOwner), typeof(ManagedRowComponent));
-            simulate.FrameUpdate();
-            m_StoreChanges.Clear();
-
-            simulate.Click(m_Panel.TargetsEye);
-            Assert.IsTrue(TracingTargetStore.IsHidden(Id(typeof(GhostSendSystem))));
-            Assert.IsTrue(TracingTargetStore.IsHidden(Id(typeof(GhostOwner))));
-            Assert.IsFalse(TracingTargetStore.IsHidden(Id(typeof(ManagedRowComponent))),
-                "Managed component values are never captured: nothing to hide");
-            Assert.IsTrue(m_Panel.TargetsEye.ClassListContains(TracingFilterPanelUssClasses.IconHidden));
-
-            simulate.Click(m_Panel.TargetsEye);
-            Assert.IsFalse(TracingTargetStore.IsHidden(Id(typeof(GhostSendSystem))));
-            Assert.IsFalse(TracingTargetStore.IsHidden(Id(typeof(GhostOwner))));
-            Assert.IsTrue(m_Panel.TargetsEye.ClassListContains(TracingFilterPanelUssClasses.IconVisible));
-            Assert.AreEqual(2, m_StoreChanges.Count(change => change == TracingTargetChanges.Visibility),
-                "each eye click notifies once for the whole batch");
-        }
-#endif
 
         [Test]
         public void UnbindTargetRow_ClearsTheToggleAction()
@@ -628,12 +592,6 @@ namespace Tests.Editor.UI.Tracing.FilterPanel
         {
         }
 
-#if !UNITY_DISABLE_MANAGED_COMPONENTS
-        // Class component: listed, never value-captured, so its row carries an info badge instead of an eye.
-        class ManagedRowComponent : IComponentData
-        {
-        }
-#endif
 
         // Rows are bound through the panel's own ListView bindings, so the tests exercise the real event
         // chain (row eye -> panel state -> window) against the panel's persistent state.

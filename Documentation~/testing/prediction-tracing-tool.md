@@ -1,6 +1,6 @@
 # Prediction Tracing Tool
 
-Use the Netcode for Entities Prediction Tracing Tool to find out which system caused a client's predicted state to diverge from the server's authoritative state.
+Use the Unity Netcode Prediction Tracing Tool to find out which system caused a client's predicted state to diverge from the server's authoritative state.
 
 The Prediction Tracing Tool records the values of the components you select, before and after each of the systems you select, in both the client world and the server world. It then compares the two recordings tick by tick and highlights every point where the client and the server disagree. Because the tool records around individual systems, you can identify the first system that introduced a divergence, rather than only observing the [misprediction](../prediction.md) after the fact.
 
@@ -13,7 +13,7 @@ The tool records ghost entities only. Entities that aren't ghosts never appear i
 To use the Prediction Tracing Tool, your project must meet the following requirements:
 
 - Unity version: 6.7 or newer
-- Netcode for Entities: `com.unity.netcode` package version 7.0 or newer
+- Unity Netcode: `com.unity.netcode` package version 7.0 or newer
 
 The Prediction Tracing Tool compares a client world against a server world, so both worlds must exist in the same process, and both must be in game. A world is in game when its connection has a `NetworkStreamInGame` component. Until then, the tool captures nothing. Tracing is unavailable in [single-world host mode](../single-world-host-mode.md), because that mode doesn't run separate client and server worlds.
 
@@ -29,8 +29,8 @@ To set a tracing target:
     - Select **Set prediction tracing target** in the center of the window. This button appears only while no tracing target is set.
 1. Use the **Systems** and **Components** tabs to choose what to record. The **All** tab lists systems and components together, and the **Selected** tab lists the current target.
 1. For each component, choose whether it's required or optional:
-    - **Required**: Netcode for Entities only records an entity if it has every required component.
-    - **Optional**: Netcode for Entities records the component whenever an entity has it.
+    - **Required**: Unity Netcode only records an entity if it has every required component.
+    - **Optional**: Unity Netcode records the component whenever an entity has it.
 1. Close the window. The tool applies the new target immediately.
 
 Until you select at least one system and at least one component, the window displays **Set a tracing target to get started** and records nothing.

@@ -29,7 +29,9 @@ namespace Unity.Netcode.Tests
             EnsureDefaultWorldInitialized();
             if (world == null)
                 world = new NetcodeWorld(name, WorldFlags.GameServer);
+#if !UNITY_ENTITIES_WORLD_LIFETIME_CHANGES
             ClientServerBootstrap.AssignCurrentActiveWorldIfNotSet(world);
+#endif
             TypeManager.SortSystemTypesInCreationOrder(NetCodeTestWorld.m_ServerSystems); // Ensure CreationOrder is respected.
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, NetCodeTestWorld.m_ServerSystems);
 #if !UNITY_CLIENT || UNITY_EDITOR
@@ -47,7 +49,9 @@ namespace Unity.Netcode.Tests
             EnsureDefaultWorldInitialized();
             if (world == null)
                 world = new NetcodeWorld(name, WorldFlags.GameServer | WorldFlags.GameClient);
+#if !UNITY_ENTITIES_WORLD_LIFETIME_CHANGES
             ClientServerBootstrap.AssignCurrentActiveWorldIfNotSet(world);
+#endif
 
             TypeManager.SortSystemTypesInCreationOrder(NetCodeTestWorld.m_HostSystems); // Ensure CreationOrder is respected.
             DefaultWorldInitialization.AddSystemsToRootLevelSystemGroups(world, NetCodeTestWorld.m_HostSystems);
@@ -86,7 +90,9 @@ namespace Unity.Netcode.Tests
             EnsureDefaultWorldInitialized();
             if (world == null)
                 world = new NetcodeWorld(name, thinClient ? WorldFlags.GameThinClient : WorldFlags.GameClient);
+#if !UNITY_ENTITIES_WORLD_LIFETIME_CHANGES
             ClientServerBootstrap.AssignCurrentActiveWorldIfNotSet(world);
+#endif
             if (world.IsThinClient())
             {
                 TypeManager.SortSystemTypesInCreationOrder(NetCodeTestWorld.m_ThinClientSystems); // Ensure CreationOrder is respected.

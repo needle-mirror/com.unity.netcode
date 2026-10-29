@@ -1,6 +1,6 @@
 # Netcode Project Settings reference
 
-Netcode for Entities uses classes from the [Entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/index.html) **DOTS Settings** to define Netcode-specific settings. To open these project settings, go to **Edit** > **Project Settings** > **Entities**.
+Unity Netcode uses classes from the [Entities](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/manual/index.html) **DOTS Settings** to define Netcode-specific settings. To open these project settings, go to **Edit** > **Project Settings** > **Entities**.
 
 ## Netcode Client Target
 
@@ -37,11 +37,11 @@ Use the following scripting defines to determine mode-specific baking settings (
 
 ## `NetcodeConfig` ScriptableObject
 
-Netcode for Entities has a [ScriptableObject](https://docs.unity3d.com/Manual/class-ScriptableObject.html) called `NetcodeConfig` that allows you to change `ClientServerTickRate`, `ClientTickRate`, `GhostSendSystemData`, and `NetworkConfigParameter` (from Unity Transport) parameters without writing any C#. It also has a dedicated 'Netcode for Entities' Project Settings page under **Edit** > **Project Settings** > **Multiplayer**.  Refer to the [`NetcodeConfig` API documentation](xref:Unity.Netcode.NetcodeConfig) for more information on each property.
+Unity Netcode has a [ScriptableObject](https://docs.unity3d.com/Manual/class-ScriptableObject.html) called `NetcodeConfig` that allows you to change `ClientServerTickRate`, `ClientTickRate`, `GhostSendSystemData`, and `NetworkConfigParameter` (from Unity Transport) parameters without writing any C#. It also has a dedicated Unity Netcode Project Settings page under **Edit** > **Project Settings** > **Multiplayer**.  Refer to the [`NetcodeConfig` API documentation](xref:Unity.Netcode.NetcodeConfig) for more information on each property.
 
 You can also refer to the API documentation for [`ClientServerTickRate`](xref:Unity.Netcode.ClientServerTickRate), [`ClientTickRate`](xref:Unity.Netcode.ClientTickRate), [GhostSendSystemData](xref:Unity.Netcode.GhostSendSystemData), and [`NetworkConfigParameter`](xref:Unity.Networking.Transport.NetworkConfigParameter).
 
-At least one `NetcodeConfig` is required in any Netcode for Entities project, and a default `NetcodeConfig` is created for you the first time you open the project, but you can have multiple if you want. For example, this can be useful to have different tick rate configurations depending on which server you connect to or which game mode your players are currently using. A competitive mode could use 60 ticks per second while casual mode could use 30.
+At least one `NetcodeConfig` is required in any Unity Netcode project, and a default `NetcodeConfig` is created for you the first time you open the project, but you can have multiple if you want. For example, this can be useful to have different tick rate configurations depending on which server you connect to or which game mode your players are currently using. A competitive mode could use 60 ticks per second while casual mode could use 30.
 
 
 ### Using  `NetcodeConfig`

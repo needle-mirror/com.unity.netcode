@@ -1,12 +1,12 @@
 # Networked cube
 
-Make sure your project meets the [Netcode for Entities requirements](index.md#requirements) before starting your adventure (of creating a simple client-server based simulation).
+Make sure your project meets the [Unity Netcode requirements](index.md#requirements) before starting your adventure (of creating a simple client-server based simulation).
 
 This tutorial briefly introduces the most common concepts involved in making client-server based games.
 
 ## Creating an initial scene
 
-To begin, set up a way to share data between the client and the server. This separation is achieved in Netcode for Entities by creating [a different World](client-server-worlds.md) for the server and each client (via the [Entities Package](https://docs.unity3d.com/Packages/com.unity.entities@latest)). To share data between the server and the client:
+To begin, set up a way to share data between the client and the server. This separation is achieved in Unity Netcode by creating [a different World](client-server-worlds.md) for the server and each client (via the [Entities Package](https://docs.unity3d.com/Packages/com.unity.entities@latest)). To share data between the server and the client:
 
 1. Right-click within the __Hierarchy__ window in the Unity Editor.
 2. Select __New Subscene__ > __Empty Scene...__
@@ -26,21 +26,22 @@ If you select __Play__, then select __Window__ > __Entities__ > __Hierarchy__, y
 
 ## Establish a connection
 
-To enable communication between the client and server, you need to establish a [connection](network-connection.md). In Netcode for Entities, the simplest way of achieving this is to use the auto-connect feature, which is enabled by default (`AutoConnectPort` defaults to 7979). To use your own port, inherit from the `ClientServerBootstrap` and set the `AutoConnectPort` to your chosen port.
+To enable communication between the client and server, you need to establish a [connection](network-connection.md). In Unity Netcode, the simplest way of achieving this is to use the auto-connect feature, which is enabled by default (`AutoConnectPort` defaults to 7979). To use your own port, inherit from the `ClientServerBootstrap` and set the `AutoConnectPort` to your chosen port.
 
 Create a file called *Game.cs* in your __Assets__ folder and add the following code to the file:
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#EstablishConnection)]
 
-## Communicate with the server
+By default, there's a strict [network protocol check](network-protocol-checks.md) during the connection handshake. One value checked is the combined hash of all the serializers in the project. In a project with test assemblies with netcode inside and similar non-gameplay assemblies, a built player might not have the same data as the Editor. Therefore this check needs to be disabled, which can be done via the `RpcCollection.DynamicAssemblyList`. To be able to connect a standalone build to a client running in the Editor at the end of this tutorial, add the following system to your *Game.cs* file:
 
-When you're connected, you can start communicating with the server. A critical concept in Netcode for Entities is the concept of `InGame`. When a connection is marked with `InGame` it tells the simulation it's ready to start [synchronizing](synchronization.md).
+[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#DynamicAssemblyList)]
 
-Before entering `InGame` state, the only way to communicate with a Netcode for Entities server is via `RPC`s. So to continue, create an RPC that acts as a "Go In Game" message, (for example, tell the server that you are ready to start receiving [snapshots](ghost-snapshots.md)).
 
-Create a file called *GoInGame.cs* in your __Assets__ folder and add the following code to the file.
+## Ghost snapshot replication and going in-game
 
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#GoInGame)]
+Netcode marks a connection as `InGame` (by adding the `NetworkStreamInGame` component) automatically on both the client and the server. When a connection is marked with `InGame` it tells the simulation it's ready to start [synchronizing](synchronization.md) state. 
+
+This can be changed via the `NetcodeConfig.AutomaticStateReplication` option and then the `NetworkStreamInGame` component needs to be added manually. When not `InGame`, the only way to communicate is via RPCs, which you can use to establish agreement between the client and server when they are ready to go `InGame`. This is mostly necessary when the `NetcodeConfig.GhostPrefabLoadingTimeout` is set to `0` and any missing ghost prefab on the client side will result in a fatal error.
 
 ## Create a ghost prefab
 
@@ -54,7 +55,7 @@ To create a ghost prefab:
 
 ![Create a cube prefab](images/cube-prefab.png)<br/>_Create a cube prefab_
 
-To identify and synchronize the cube prefab inside Netcode for Entities, you need to create an `IComponent` and author it. To do so, create a new file called *CubeAuthoring.cs* and enter the following:
+To identify and synchronize the cube prefab inside Unity Netcode, you need to create an `IComponent` and author it. To do so, create a new file called *CubeAuthoring.cs* and enter the following:
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#CubeAuthoring)]
 
@@ -72,7 +73,7 @@ Before you can move the cube around, you must change some settings in the newly 
 
 ## Create a spawner
 
-To tell Netcode for Entities which ghosts to use, you need to reference the prefabs from the subscene. First, create a new component for the spawner: create a file called _CubeSpawnerAuthoring.cs_ and add the following code:
+To tell Unity Netcode which ghosts to use, you need to reference the prefabs from the subscene. First, create a new component for the spawner: create a file called _CubeSpawnerAuthoring.cs_ and add the following code:
 
 [!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#CubeSpawner)]
 
@@ -85,36 +86,23 @@ To tell Netcode for Entities which ghosts to use, you need to reference the pref
 
 ## Spawning our prefab
 
-To spawn the prefab, you need to update the _GoInGame.cs_ file. As described earlier, you must send a __GoInGame__ `RPC` when you're ready to tell the server to start synchronizing. You can update that code to actually spawn our cube as well.
+To spawn the prefab, the server needs to react to new connections. Because connections are placed in game automatically once they have a `NetworkId`, the server can spawn a cube for a new connection right away, without waiting for a message from the client.
 
-### Update `GoInGameClientSystem` and `GoInGameServerSystem`
+Create a file called *InitializeConnection.cs* in your __Assets__ folder. It contains:
+- A `ConnectionInitialized` tag component, which the server adds to a connection once its cube has been spawned, so that each connection is only initialized once.
+- An `InitializeConnectionServerSystem` that runs on the server only, and only once the `CubeSpawner` component data is loaded (using [`SystemState.RequireForUpdate`](https://docs.unity3d.com/Packages/com.unity.entities@1.0/api/Unity.Entities.SystemState.RequireForUpdate.html)).
 
-`GoInGameClientSystem` and `GoInGameServerSystem` should only run on the entities that have `CubeSpawner` component data associated with them. To do this, add a call to [`SystemState.RequireForUpdate`](https://docs.unity3d.com/Packages/com.unity.entities@1.0/api/Unity.Entities.SystemState.RequireForUpdate.html) in both systems' `OnCreate` method:
+In its `OnUpdate` method, the system:
+- Gets the prefab to spawn.
+  - As an added example, gets the name of the prefab being spawned to add to the log message.
+- For each connection that has a `NetworkId` and `NetworkStreamInGame`, but not yet `ConnectionInitialized`:
+  - Tags the connection with `ConnectionInitialized`.
+  - Instantiates an instance of the prefab, and sets its `GhostOwner.NetworkId` value to the `NetworkId` of the connection.
+  - Adds the newly instantiated instance to the connection's `LinkedEntityGroup` so that the entity is destroyed when the client disconnects.
 
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#RequireSpawner)]
+Add the following code to *InitializeConnection.cs*:
 
-Your `GoInGameClientSystem.OnCreate` method should look like this now:
-
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#ModifiedGoInGameClientCreate)]
-
-Your `GoInGameServerSystem.OnCreate` method should look like this now:
-
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#ModifiedGoInGameServerCreate)]
-
-Additionally, for the `GoInGameServerSystem.OnUpdate` method we want to:
-- Get the prefab to spawn.
-  - As an added example, get the name of the prefab being spawned to add to the log message.
-- For each inbound `ReceiveRpcCommandRequest` message, instantiate an instance of the prefab.
-  - For each prefab instance, set the `GhostOwner.NetworkId` value to the `NetworkId` of the requesting client.
-- Finally, add the newly instantiated instance to the `LinkedEntityGroup` so when the client disconnects the entity is destroyed.
-
-Update your `GoInGameServerSystem.OnUpdate` method to this:
-
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#ModifiedGoInGameServerUpdate)]
-
-Your *GoInGame.cs* file should now look like this:
-
-[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#ModifiedGoInGameAll)]
+[!code-cs[blobs](../Tests/Editor/DocCodeSamples/networked-cube.cs#InitializeConnection)]
 
 If you press __Play__ now, you should see the replicated cube in the Game view and the Entity Hierarchy view.
 

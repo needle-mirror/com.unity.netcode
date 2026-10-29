@@ -4,7 +4,7 @@ Understand the limitations and known issues with host migration to implement it 
 
 ## Limitations
 
-* Host migration isn't compatible with auto connect, which Netcode for Entities enables by default. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
+* Host migration isn't compatible with auto connect, which Unity Netcode enables by default. Refer to [Disable auto connect](host-migration-requirements.md#disable-auto-connect).
 * Host migration data is limited to 10 MiB per snapshot. This is not configurable.
 * Host migration data is always uploaded and downloaded to and from US Central region.
 * Host election is randomized. There's no ranking of candidate players.

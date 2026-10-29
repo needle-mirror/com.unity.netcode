@@ -1,11 +1,11 @@
 # Source generators
 
-Understand how Netcode for Entities uses a source generator to automatically generate code for serialization, commands, and RPCs.
+Understand how Unity Netcode uses a source generator to automatically generate code for serialization, commands, and RPCs.
 
 > [!NOTE]
 > You can use the information on this page to debug issues with the source generator or extend its functionality. However, this is intended for advanced users. If you have any issues with the source generator, please file a bug report using the Unity Bug Reporter.
 
-Netcode for Entities uses a [Roslyn source generator](https://docs.unity3d.com/Documentation/Manual/roslyn-analyzers.html) to automatically generate the following at compile time:
+Unity Netcode uses a [Roslyn source generator](https://docs.unity3d.com/Documentation/Manual/roslyn-analyzers.html) to automatically generate the following at compile time:
 
 * All the serialization code for replicated components and buffers, `ICommand`, RPCs, and `IInputCommandData`.
 * All the necessary boilerplate systems that handle RPCs and commands.
@@ -22,7 +22,7 @@ Unity.Netcode
 - Editor
 - Runtime
   -- SourceGenerators      Labels
-  --- NetCodeGenerator.dll  *SourceGenerator*
+  --- NetCodeSourceGenerator.dll  *SourceGenerator*
   ---- Source~  (hidden, not handled by Unity)
   ------ NetCodeSourceGenerator
   ------- CodeGenerator
@@ -45,7 +45,7 @@ By default, the source generator .dll in the package is already set up with the 
 
 ### Source generator output
 
-By default, the Netcode for Entities generator puts all the generated files in the `Temp/NetcodeGenerated` folder, which is accessible from the **Multiplayer** menu in the Editor. A subfolder is created for each assembly for which serialization code has been generated.
+By default, the Unity Netcode generator puts all the generated files in the `Temp/NetcodeGenerated` folder, which is accessible from the **Multiplayer** menu in the Editor. A subfolder is created for each assembly for which serialization code has been generated.
 
 The generator writes all informational and debugging logs inside the `Temp/NetcodeGenerated/sourcegenerator.log` folder. Errors and warnings are also emitted in the Editor console.
 
@@ -66,7 +66,7 @@ your_key=your value
 
 For more information about formatting global AnalyzerConfig files, refer to [Microsoft's documentation](https://learn.microsoft.com/en-us/dotnet/fundamentals/code-analysis/configuration-files#global-analyzerconfig).
 
-Netcode for Entities supports the following keys:
+Unity Netcode supports the following keys:
 
 | Key                                               | Available values                            | Description                                                                                                                                                                        |
 |---------------------------------------------------|----------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
@@ -92,7 +92,7 @@ The source generator can also be built and debugged using the provided `Packages
 
 Source generator execution is invoked by an external process and you need to attach a debugger to step through the code and debug. To begin, open the `SourceGenerators.sln` in either Rider or VisualStudio and recompile the generator using the [debug configuration](#build-the-source-generator).
 
-To simplify the process of attaching the debugger when the source generator is invoked, Netcode for Entities provides some utilities that let you attach the debugger to the running process in a controllable manner.
+To simplify the process of attaching the debugger when the source generator is invoked, Unity Netcode provides some utilities that let you attach the debugger to the running process in a controllable manner.
 
 ### Use the global config
 

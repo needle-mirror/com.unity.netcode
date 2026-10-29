@@ -1,6 +1,6 @@
 # Logging
 
-Use the built-in [`NetDebug`](xref:Unity.Netcode.NetDebug) logging component in Netcode for Entities to modify how much log information is printed.
+Use the built-in [`NetDebug`](xref:Unity.Netcode.NetDebug) logging component in Unity Netcode to modify how much log information is printed.
 
 You can control general logging messages and ghost snapshot logging separately.
 
@@ -47,7 +47,7 @@ Packet logging can be forced off by adding `NETCODE_NDEBUG` define to the projec
 
 ### Netcode debug, info, warning, and error logs
 
-Netcode for Entities uses `NetDebug` for most package logging, with a few exceptions where `UnityEngine.Debug` is used instead. Both loggers are available in the Editor, in development builds, and in production builds and both loggers ignore the `NETCODE_NDEBUG` define (with a few exceptions).
+Unity Netcode uses `NetDebug` for most package logging, with a few exceptions where `UnityEngine.Debug` is used instead. Both loggers are available in the Editor, in development builds, and in production builds and both loggers ignore the `NETCODE_NDEBUG` define (with a few exceptions).
 
 The `NetDebug` wrapper uses `com.unity.logging` if it's available (it's an optional package), and doesn't output stack traces.
 
@@ -59,7 +59,7 @@ The `NetDebug` wrapper uses `com.unity.logging` if it's available (it's an optio
 You can write custom information to the packet dump using the `EnablePacketLogging.LogToPacket` method. However, be aware of the following:
 
 * This custom code must be inside an `#if NETCODE_DEBUG` define.
-* You must access the `EnablePacketLogging` struct as writable, to guarantee job safety and ensure you don't write to the logs while they're being written by Netcode for Entities itself. Logging uses a lock, but Netcode for Entities writes multiple lines via multiple calls.
+* You must access the `EnablePacketLogging` struct as writable, to guarantee job safety and ensure you don't write to the logs while they're being written by Unity Netcode itself. Logging uses a lock, but Unity Netcode writes multiple lines via multiple calls.
 
 ### Enable packet logging and change log levels
 

@@ -1,13 +1,15 @@
 # Connecting server and clients
 
-Netcode for Entities uses the [Unity Transport package](https://docs.unity3d.com/Packages/com.unity.transport@latest) to manage connections and stores each connection as an entity. Each connection entity has a [NetworkStreamConnection](xref:Unity.Netcode.NetworkStreamConnection) component with the `Transport` handle for the connection. When the connection is closed, either because the server disconnected the user or the client requested to disconnect, the entity is destroyed.
+Unity Netcode uses the [Unity Transport package](https://docs.unity3d.com/Packages/com.unity.transport@latest) to manage connections and stores each connection as an entity. Each connection entity has a [NetworkStreamConnection](xref:Unity.Netcode.NetworkStreamConnection) component with the `Transport` handle for the connection. When the connection is closed, either because the server disconnected the user or the client requested to disconnect, the entity is destroyed.
 
 > [!NOTE]
 > In [single-world host mode](single-world-host-mode.md), the host has no transport connection to itself. The host player is instead represented by a local connection entity (a `LocalConnection` singleton with a `NetworkId`, but no `NetworkStreamConnection`), created automatically in the host world. Remote clients connecting to the host are regular connection entities as described on this page. Refer to [Single-world host mode](single-world-host-mode.md) for details.
 
 To target which entity should receive the player commands, when not using the [`AutoCommandTarget` feature](command-stream.md#automatically-handling-commands-autocommandtarget) or for having more manual control, each connection has a [CommandTarget](xref:Unity.Netcode.CommandTarget) which must point to the entity where the received commands need to be stored. Your game is responsible for keeping this entity reference up to date.
 
-Your game can mark a connection as being in-game with the `NetworkStreamInGame` component. Your game must do this; it's never done automatically. Before the `NetworkStreamInGame` component is added to the connection, the client does not send commands, nor does the server send snapshots. This also applies to the host's own local connection in [single-world host mode](single-world-host-mode.md).
+A connection is marked as being in-game with the `NetworkStreamInGame` component. Netcode adds this component automatically on both the client and the server as soon as the connection is established and a `NetworkId` is assigned. Without the `NetworkStreamInGame` component, the client doesn't send commands and the server doesn't send snapshots. This also applies to the host's own local connection in [single-world host mode](single-world-host-mode.md).
+
+You can remove the component to pause snapshots and commands (for example, while loading a level), and add it back to resume. To keep connections RPC-only until your game logic adds `NetworkStreamInGame` itself, disable `NetcodeConfig.AutomaticStateReplication` in your `NetcodeConfig` asset. 
 
 To request to disconnect, add a `NetworkStreamRequestDisconnect` component to the entity. Direct disconnection through the driver is not supported.
 
@@ -107,7 +109,7 @@ The request will be then consumed at runtime by the [NetworkStreamReceiveSystem]
 
 ### Network simulator
 
-Unity Transport provides a [SimulatorUtility](testing/playmode-tool.md#emulate-client-network-conditions), which is available (and configurable) in the Netcode for Entities package. Access it via **Multiplayer** > **PlayMode Tools** in the Editor.
+Unity Transport provides a [SimulatorUtility](testing/playmode-tool.md#emulate-client-network-conditions), which is available (and configurable) in the Unity Netcode package. Access it via **Multiplayer** > **PlayMode Tools** in the Editor.
 
 We strongly recommend that you frequently test your gameplay with the simulator enabled, as it more closely resembles real-world conditions.
 

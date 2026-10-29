@@ -6,7 +6,7 @@ This current page covers how to implement client prediction in your game.
 
 There are also some [client prediction edge cases](prediction-details.md) you should be aware of.
 
-## Prediction in Netcode for Entities
+## Prediction in Unity Netcode 
 
 Prediction only runs for entities that have the [`PredictedGhost`](xref:Unity.Netcode.PredictedGhost) and [`Simulate`](xref:Unity.Entities.Simulate) components. Unity adds the `PredictedGhost` component to all predicted ghosts on the client, and to all ghosts on the server. On the client, the component also contains some data it needs for the prediction, such as which snapshot has been applied to the ghost.
 
@@ -23,7 +23,7 @@ The primary API elements involved in prediction are:
   - `NetworkTime.ServerTick` for the latest simulation tick (both client-predicted tick and server-side tick). In front of the last received snapshot tick by an amount depending on lag.
   - `NetworkTime.InterpolationTick` for the current client-side interpolation tick. Generally behind the last received snapshot tick.
   - Both of the above have a `XXFraction` field available.
-  - `NetworkTime.IsPartialTick` denoting whether or not the current tick being predicted is only a fraction of a full tick, which is useful when rendering timings misalign with fixed step simulation timings.
+  - `NetworkTime.IsPartialTick` denoting whether or not the current tick being predicted is only a fraction of a full tick (only when [partial ticks](intro-to-prediction.md#partial-ticks) are enabled), which is useful when rendering timings misalign with fixed step simulation timings.
   - `NetworkTime.IsFirstTimeFullyPredictingTick` is a common flag used in predicted systems, which guards one off operations (like the instantiation of predicted ghost spawns, and V/SFX on the client) so that they only happen once.```
   - So `IT | | Snapshot | | | | | | | | | | ST`
 
@@ -39,7 +39,7 @@ When the prediction runs, the `PredictedSimulationSystemGroup` sets the correct 
 
 ## Simulate tag (partial snapshots)
 
-Netcode for Entities supports partial snapshots. If your world state update can't be contained in a single packet, Netcode streams the state over multiple ticks, with each snapshot only containing a subset of your entities. Because the prediction loop runs from the oldest tick applied to any entity, and some entities might already have newer data, **you must check whether each entity needs to be simulated or not**. Since the simulation tags are enabled both client and server side, you can reuse the same code in both cases.
+Unity Netcode supports partial snapshots. If your world state update can't be contained in a single packet, Netcode streams the state over multiple ticks, with each snapshot only containing a subset of your entities. Because the prediction loop runs from the oldest tick applied to any entity, and some entities might already have newer data, **you must check whether each entity needs to be simulated or not**. Since the simulation tags are enabled both client and server side, you can reuse the same code in both cases.
 
 There are two ways to perform this check, the second one being included for legacy reasons.
 

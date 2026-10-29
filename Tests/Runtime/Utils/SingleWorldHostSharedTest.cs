@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Threading.Tasks;
 using NUnit.Framework;
+using Unity.Entities;
 using Unity.Mathematics;
 using Unity.Netcode.NetcodeTime;
 using Unity.Transforms;
@@ -12,7 +13,7 @@ namespace Unity.Netcode.Tests
     internal class SingleWorldHostSharedTest
     {
         // shared validation reusable by both GO and ECS tests
-        public static async Task ValidateHostInterpolation(NetCodeTestWorld testWorld, SingleWorldHostInterpolationMode mode, Func<LocalTransform> getLocal, Func<LocalTransform> getWorld)
+        public static async Task ValidateHostInterpolation(NetCodeTestWorld testWorld, FullTickSmoothingMode mode, Func<LocalTransform> getLocal, Func<LocalTransform> getWorld)
         {
             List<(NetworkTick ServerTick, float InterpolationTickFraction, bool IsOffFrame,
                 float3 SimulationPosition, float3 InterpolatedPosition)> expectedValues = new()
@@ -30,7 +31,7 @@ namespace Unity.Netcode.Tests
                 (default,                 0.0f, true,  default,            default), // See note below on IsOffFrame
             };
 
-            var isInterpolating = mode == SingleWorldHostInterpolationMode.Interpolate;
+            var isInterpolating = mode == FullTickSmoothingMode.Interpolate;
             for (int i = 0; i < 10; i++)
             {
                 string context = $"test iteration {i}";
@@ -74,6 +75,76 @@ namespace Unity.Netcode.Tests
 
                 await testWorld.TickAsync();
             }
+        }
+
+        /// <summary>
+        /// Shared validation for client-side full tick smoothing (<see cref="BaseGhostSettings.FullTickSmoothing"/> with <see cref="NetcodeConfig.PartialTickMode.FullTicksOnly"/>), reusable by both GhostObject and ECS tests.
+        /// Expects a simulation tick rate below the frame rate (so partial ticks occur) and a mover running on full predicted ticks only
+        /// (the smoothing is meant for ghosts that don't move on partial ticks), moving in a positive direction.
+        /// The world getter should return the smoothed transform (entity LocalToWorld for ECS, the rendered GameObject transform for GhostObjects).
+        /// Like host smoothing, the smoothed visuals run one tick behind the simulation: the frame a full tick completes displays the previous
+        /// full tick, then partial tick frames lerp towards the completed one as the tick fraction grows.
+        /// </summary>
+        public static async Task ValidateClientFullTickSmoothing(
+            NetCodeTestWorld testWorld,
+            FullTickSmoothingMode mode,
+            World clientWorld,
+            Func<LocalTransform> getSimulationTransform,
+            Func<LocalTransform> getSmoothedTransform)
+        {
+            const int frameCount = 16;
+            var isSmoothing = mode == FullTickSmoothingMode.Interpolate;
+            float3 previousFullTickPosition = default;
+            float3 currentFullTickPosition = default;
+            // ticks completed before validation started are unknown to us (the smoothing captured them at the time), only trust the ones we see complete
+            var startTime = testWorld.GetSingleton<NetworkTime>(clientWorld);
+            var currentFullTick = startTime.ServerTick;
+            if (startTime.IsPartialTick)
+                currentFullTick.Subtract(1);
+            bool hasCurrentFullTickPosition = false;
+            bool hasFullTickPair = false;
+            int partialTickFrames = 0;
+            for (int i = 0; i < frameCount; i++)
+            {
+                await testWorld.TickAsync();
+                var networkTime = testWorld.GetSingleton<NetworkTime>(clientWorld);
+                var simulationTransform = getSimulationTransform();
+                var smoothedTransform = getSmoothedTransform();
+                string context = $"test iteration {i}, {networkTime.ToFixedString()}";
+
+                if (networkTime.IsPartialTick)
+                    partialTickFrames++;
+
+                if (!isSmoothing)
+                {
+                    // no smoothing: LocalToWorld stays in sync with the tick accurate LocalTransform
+                    Assert.AreEqual(simulationTransform.Position, smoothedTransform.Position, $"smoothed transform should match the tick accurate one when smoothing is disabled. {context}");
+                    continue;
+                }
+
+                // A frame can complete a new full tick and still end on a partial one (frames and ticks don't stay aligned), so track the last full tick
+                // rather than the frame kind. The ghost doesn't move on partial ticks, so LocalTransform is that full tick's transform either way.
+                var lastFullTick = networkTime.ServerTick;
+                if (networkTime.IsPartialTick)
+                    lastFullTick.Subtract(1);
+                if (lastFullTick != currentFullTick)
+                {
+                    hasFullTickPair = hasCurrentFullTickPosition;
+                    previousFullTickPosition = currentFullTickPosition;
+                    currentFullTickPosition = simulationTransform.Position;
+                    currentFullTick = lastFullTick;
+                    hasCurrentFullTickPosition = true;
+                }
+                if (hasFullTickPair)
+                {
+                    // one tick of latency: the frame a full tick completes displays the previous full tick (lerp fraction 0), partial tick frames lerp towards the completed one
+                    var expected = math.lerp(previousFullTickPosition, currentFullTickPosition, networkTime.IsPartialTick ? networkTime.ServerTickFraction : 0f);
+                    Assert.AreEqual(expected, smoothedTransform.Position, $"smoothed transform should lerp between the last two full ticks. {context}");
+                }
+            }
+            Assert.That(partialTickFrames, Is.GreaterThan(0), "test setup issue: no partial ticks were produced, so client full tick smoothing wasn't exercised");
+            if (isSmoothing)
+                Assert.IsTrue(hasFullTickPair, "test setup issue: no two full ticks completed, so the lerp was never checked");
         }
     }
 }

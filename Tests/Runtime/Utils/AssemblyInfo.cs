@@ -10,3 +10,5 @@ using System.Runtime.CompilerServices;
 [assembly: InternalsVisibleTo("Unity.NetcodeSamples.PlayModeTests.Samples")]
 [assembly: InternalsVisibleTo("Unity.NetCode.GhostAdapterRuntime.Tests")]
 [assembly: InternalsVisibleTo("Unity.NetcodeSamples.PhysicsCustomLoopTests")]
+[assembly: InternalsVisibleTo("Unity.NetCode.Editor.CLI.Tests")]
+[assembly: InternalsVisibleTo("Unity.NetCode.Editor.CLI.TestCommands")]

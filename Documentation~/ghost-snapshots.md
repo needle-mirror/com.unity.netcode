@@ -1,8 +1,8 @@
 # Ghosts and snapshots
 
-Understand [ghosts](#ghosts) and [snapshots](#snapshots) in Netcode for Entities and how to use them to synchronize states in your multiplayer project.
+Understand [ghosts](#ghosts) and [snapshots](#snapshots) in Unity Netcode and how to use them to synchronize states in your multiplayer project.
 
-Netcode for Entities also supports a limited form of [remote procedure call-like operations (RPCs)](rpcs.md) to handle events. For more information about when to use ghosts or RPCs, refer to the [comparison on the RPC page](rpcs.md#comparing-ghosts-and-rpcs).
+Unity Netcode also supports a limited form of [remote procedure call-like operations (RPCs)](rpcs.md) to handle events. For more information about when to use ghosts or RPCs, refer to the [comparison on the RPC page](rpcs.md#comparing-ghosts-and-rpcs).
 
 ## Ghosts
 
@@ -17,7 +17,7 @@ When you create a ghost, you need to define how it's [synchronized between clien
 
 Create ghosts in the Unity Editor by [creating a prefab](https://docs.unity3d.com/Manual/CreatingPrefabs.html) with a [`GhostAuthoringComponent`](xref:Unity.Netcode.GhostAuthoringComponent).
 
-The `GhostAuthoringComponent` in the Editor has a small editor that you can use to configure how Netcode for Entities synchronizes the prefab. You must set the __Name__, __Importance__, __Supported Ghost Mode__, __Default Ghost Mode__ and __Optimization Mode__ property on each ghost, and we also suggest you set the __MaxSendRate__ value to reduce absolute bandwidth consumption. _Netcode for Entities uses the __Importance__ property to control which entities it sends when there's not enough bandwidth to send all entities within a single snapshot (the size of each snapshot packet can be customized). A higher value makes it more likely that the ghost is sent._
+The `GhostAuthoringComponent` in the Editor has a small editor that you can use to configure how Unity Netcode synchronizes the prefab. You must set the __Name__, __Importance__, __Supported Ghost Mode__, __Default Ghost Mode__ and __Optimization Mode__ property on each ghost, and we also suggest you set the __MaxSendRate__ value to reduce absolute bandwidth consumption. _Unity Netcode uses the __Importance__ property to control which entities it sends when there's not enough bandwidth to send all entities within a single snapshot (the size of each snapshot packet can be customized). A higher value makes it more likely that the ghost is sent._
 
 The (optional) __MaxSendRate__ property denotes the maximum send frequency (in Hz) for ghost chunks of this ghost prefab type (excluding a few nuanced exceptions).
 __Important Note:__ `MaxSendRate` only denotes the maximum *possible* replication frequency, and cannot be enforced in all cases. I.e. Other factors (like `ClientServerTickRate.NetworkTickRate`, ghost instance count, __Importance__, Importance-Scaling, `GhostSendSystemData.DefaultSnapshotPacketSize`, and structural changes etc.) will determine the final send rate.
@@ -109,7 +109,7 @@ root
 
 ## Synchronize ghost components and fields
 
-Netcode for Entities uses C# attributes to configure which components and fields to synchronize as part of a ghost.
+Unity Netcode uses C# attributes to configure which components and fields to synchronize as part of a ghost.
 
 You can use the following fundamental attributes:
 
@@ -121,7 +121,7 @@ You can use the following fundamental attributes:
 
 ## Snapshots
 
-A snapshot is a representation of the state of all ghosts on the server for a given network tick. Netcode for Entities sends one snapshot to each connected client once per tick, at a rate defined by [`NetworkTickRate`](xref:Unity.Netcode.ClientServerTickRate.NetworkTickRate) (which can differ from the [`SimulationTickRate`](xref:Unity.Netcode.ClientServerTickRate.SimulationTickRate)). If the `NetworkTickRate` is lower than the `SimulationTickRate`, then Netcode for Entities creates a subset group of connections, and sends one snapshot to each connection in the subset. Then, on the next tick, it sends a snapshot to the next subset, and so on. This is referred to as a round robin approach because it distributes the `GhostSendSystem` load across multiple `SimulationTickRate` ticks.
+A snapshot is a representation of the state of all ghosts on the server for a given network tick. Unity Netcode sends one snapshot to each connected client once per tick, at a rate defined by [`NetworkTickRate`](xref:Unity.Netcode.ClientServerTickRate.NetworkTickRate) (which can differ from the [`SimulationTickRate`](xref:Unity.Netcode.ClientServerTickRate.SimulationTickRate)). If the `NetworkTickRate` is lower than the `SimulationTickRate`, then Unity Netcode creates a subset group of connections, and sends one snapshot to each connection in the subset. Then, on the next tick, it sends a snapshot to the next subset, and so on. This is referred to as a round robin approach because it distributes the `GhostSendSystem` load across multiple `SimulationTickRate` ticks.
 
 ### Snapshot processing
 
@@ -132,7 +132,7 @@ The ghost snapshot system synchronizes entities, which exist on the server, to a
 When replicating a lot of ghosts (or ghost data), the per-tick snapshot data size is clamped to the upper Maximum Transmission Unit (MTU) limit.
 As a result, it's common and expected for a snapshot to only contain a subset of all ghosts.
 These snapshots are referred to as partial snapshots.
-Ghosts in chunks with the highest importance values are added first, and Netcode for Entities streams your large world a few ghost chunks at a time, instead of sending all of them at once in a huge packet. This is effectively an importance priority queue.
+Ghosts in chunks with the highest importance values are added first, and Unity Netcode streams your large world a few ghost chunks at a time, instead of sending all of them at once in a huge packet. This is effectively an importance priority queue.
 
 _You can also use `MaxSendRate` to reduce the number of ghost chunks which are even considered as part of each snapshot's importance priority queue, which can also reduce total bandwidth consumption.
 Therefore, it is expected that `MaxSendRate` causes partial snapshots._

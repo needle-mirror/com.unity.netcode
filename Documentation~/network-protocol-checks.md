@@ -7,10 +7,10 @@ preventative measure to stop incompatible versions of games from connecting to e
 
 The RPC collection is hash calculated from all RPCs that are compiled in all loaded assemblies, based on their type and
 their members. Similarly, serialized components are based on all the ghost components that are compiled in all loaded
-assemblies and picked up by Netcode for Entities. Using the types and the type members of RPCs and serialized
+assemblies and picked up by Unity Netcode. Using the types and the type members of RPCs and serialized
 components, a hash is calculated which ends up as part of the protocol.
 
-By default, Netcode for Entities requires these exchanged protocol hashes to be deterministic (fully identical) to
+By default, Unity Netcode requires these exchanged protocol hashes to be deterministic (fully identical) to
 prevent mid-match exceptions and enable bandwidth optimizations.
 
 However, this process can frequently flag potentially compatible builds as incompatible during

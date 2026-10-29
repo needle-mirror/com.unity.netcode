@@ -33,6 +33,12 @@
         "UNITY_INCLUDE_TESTS",
         "!UNITY_SERVER"
     ],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.modules.physicscore2d",
+            "expression": "1.0.0",
+            "define": "NETCODE_MODULE_PHYSICSCORE2D"
+        }
+    ],
     "noEngineReferences": false
 }

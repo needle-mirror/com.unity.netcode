@@ -21,7 +21,7 @@ namespace Unity.Netcode.Tests
         // Ticks for a server-side change to reach the client and settle, same budget as
         // PostTransformMatrixReplicationTests.k_PredictedSettleTicks. Every ghost here is Predicted; interpolated
         // ghosts need 6 there.
-        const int k_SettleTicks = 4;
+        const int k_SettleTicks = 5;
 
         // Demonstrates that users can author their own scale variant by reusing the PostTransformMatrixScale subtype.
         // Higher precision (~1e-5) than the built-in PostTransformMatrix3DScaleVariant (~1e-3).

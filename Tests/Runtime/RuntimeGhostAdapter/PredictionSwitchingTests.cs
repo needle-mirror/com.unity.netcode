@@ -84,7 +84,7 @@ namespace Unity.Netcode.Tests
             {
                 await testWorld.TickMultipleAsync(1);
                 // transform is flip flopping between authoritative and smoothed. authoritative during tick, smoothed during rest of the update.
-                var authoritativeTransform = clientObj.Ghost.GhostTransform.Value;
+                var authoritativeTransform = clientObj.Ghost.GhostTransform.Read();
                 var smoothedTransform = clientObj.transform;
                 //Check that ghost position transform position are actually different (they should be)
                 Assert.That(math.distance(smoothedTransform.position, authoritativeTransform.Position) > 1e-5f, $"Expected smoothed transform and authoritative transform be different while smoothing but got {smoothedTransform.position} - {authoritativeTransform.Position} after {i} ticks");
@@ -131,7 +131,7 @@ namespace Unity.Netcode.Tests
             {
                 //On update the position should be still the last smoothed position (prev frame)
                 var smoothedTransform = clientObj.transform;
-                var authoritativeTransform = clientObj.Ghost.GhostTransform.Value;
+                var authoritativeTransform = clientObj.Ghost.GhostTransform.Read();
                 Assert.AreEqual(authoritativeTransform.Position, (float3)clientObj.Ghost.Position);
                 Assert.AreEqual(authoritativeTransform.Rotation, (quaternion)clientObj.Ghost.Rotation);
                 Assert.That(math.distance(smoothedTransform.position, authoritativeTransform.Position) < 1e-5f, $"Expected GameObject transform to be in sync with the LTW while smoothing  but got {smoothedTransform.position} - {authoritativeTransform.Position}");
@@ -141,7 +141,7 @@ namespace Unity.Netcode.Tests
             {
                 //On update the position should be still the smoothed position
                 var smoothedTransform = clientObj.transform;
-                var authoritativeTransform = clientObj.Ghost.GhostTransform.Value;
+                var authoritativeTransform = clientObj.Ghost.GhostTransform.Read();
                 Assert.AreEqual(authoritativeTransform.Position, (float3)clientObj.Ghost.Position);
                 Assert.AreEqual(authoritativeTransform.Rotation, (quaternion)clientObj.Ghost.Rotation);
                 Assert.That(math.distance(smoothedTransform.position, authoritativeTransform.Position) < 1e-5f, $"Expected GameObject transform to be in sync with the LTW while smoothing  but got {smoothedTransform.position} - {authoritativeTransform.Position}");
@@ -151,7 +151,7 @@ namespace Unity.Netcode.Tests
                 await testWorld.TickMultipleAsync(1);
                 //Check that ghost position transform position are actually different (they should be..)
                 var smoothedTransform = clientObj.transform;
-                var authoritativeTransform = clientObj.Ghost.GhostTransform.Value;
+                var authoritativeTransform = clientObj.Ghost.GhostTransform.Read();
                 Assert.AreEqual(authoritativeTransform.Position, (float3)clientObj.Ghost.Position);
                 Assert.AreEqual(authoritativeTransform.Rotation, (quaternion)clientObj.Ghost.Rotation);
                 Assert.That(math.distance(smoothedTransform.position, authoritativeTransform.Position) > 1e-5f, $"Expected LTW and LT be different while smoothing but got {smoothedTransform.position} - {authoritativeTransform.Position}");
@@ -164,7 +164,7 @@ namespace Unity.Netcode.Tests
             Assert.IsFalse(clientObj.Ghost.World.EntityManager.HasComponent<SwitchPredictionSmoothing>(clientObj.Ghost.Entity));
             {
                 var smoothedTransform = clientObj.transform;
-                var authoritativeTransform = clientObj.Ghost.GhostTransform.Value;
+                var authoritativeTransform = clientObj.Ghost.GhostTransform.Read();
                 Assert.AreEqual(authoritativeTransform.Position, (float3)clientObj.Ghost.Position);
                 Assert.AreEqual(authoritativeTransform.Rotation, (quaternion)clientObj.Ghost.Rotation);
                 Assert.That(math.distance(smoothedTransform.position, authoritativeTransform.Position) < 1e-5f, $"Expected LTW and LT be different while smoothing but got {smoothedTransform.position} - {authoritativeTransform.Position}");
@@ -193,7 +193,7 @@ namespace Unity.Netcode.Tests
 
             var server = GameObject.Instantiate(prefab);
             server.SomeGhostField.Value = 123;
-            await testWorld.TickMultipleAsync(6);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var client = PredictionCallbackHelper.ClientInstances[0];
             Assert.IsTrue(testWorld.GetSingleton<GhostInstance>(testWorld.ClientWorlds[0]).ghostId != default, "sanity check failed, this test requires a single entity in its chunk.");
             Assert.AreEqual(123, server.SomeGhostField.Value);

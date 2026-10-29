@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
@@ -26,7 +27,7 @@ namespace Unity.Netcode.Tests
             var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("BasicData", autoRegister: false);
             prefab.GetComponent<GhostObject>().DefaultGhostMode = isPredicted ? GhostMode.Predicted : GhostMode.Interpolated;
             Netcode.RegisterPrefab(prefab.gameObject);
-            await testWorld.TickMultipleAsync(1); // spawning doesn't happen until prefab has been acked, so need to wait a tick
+            await testWorld.TickMultipleAsync(2); // spawning doesn't happen until prefab has been acked, so need to wait two ticks (client sees the ghost type, adds to queue for ghost collection system (1 tick), sends ghost type ack RPC (1 tick)
 
             int ticksBeforeSpawn = isPredicted ? 3 : 6;
             int ticksBeforeDespawn = isPredicted ? 4 : 6;
@@ -42,6 +43,36 @@ namespace Unity.Netcode.Tests
             Assert.AreEqual(0, PredictionCallbackHelper.ClientInstances.Count);
             Assert.AreEqual(0, PredictionCallbackHelper.ServerInstances.Count);
         }
+
+#if UNITY_EDITOR
+        [Test]
+        public async Task SpawnAnalytics_CountsGhostObjectSpawns([Values] SpawnType spawnType)
+        {
+            const int k_SpawnCount = 3;
+
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("BasicData", autoRegister: false);
+            prefab.GetComponent<GhostObject>().DefaultGhostMode = spawnType == SpawnType.Predicted ? GhostMode.Predicted : GhostMode.Interpolated;
+            Netcode.RegisterPrefab(prefab.gameObject);
+            await testWorld.TickMultipleAsync(1);
+
+            for (int i = 0; i < k_SpawnCount; ++i)
+                GameObject.Instantiate(prefab);
+            await testWorld.TickMultipleAsync(8);
+            Assert.AreEqual(k_SpawnCount, PredictionCallbackHelper.ClientInstances.Count);
+
+            testWorld.ServerWorld.EntityManager.CompleteAllTrackedJobs();
+            var serverSpawns = testWorld.GetSingleton<GhostSendSystemAnalyticsData>(testWorld.ServerWorld).SpawnAnalytics.Value;
+            Assert.AreEqual(k_SpawnCount, serverSpawns.GhostObjectSpawnCount);
+            Assert.AreEqual(0, serverSpawns.EcsGhostSpawnCount);
+
+            var clientSpawns = testWorld.GetSingleton<GhostSpawnSystemAnalytics>(testWorld.ClientWorlds[0]);
+            Assert.AreEqual(k_SpawnCount, clientSpawns.GhostObjectSpawnCount);
+            Assert.AreEqual(k_SpawnCount, clientSpawns.TotalSpawnCount);
+        }
+#endif
 
         [Test]
         public async Task TestClientWithThinClients()
@@ -67,7 +98,7 @@ namespace Unity.Netcode.Tests
             Assert.That(serverCube.transform.position, Is.EqualTo(Vector3.zero));
 
             // tick until cubes are spawned client side
-            await testWorld.TickMultipleAsync(6); // 1 tick for prefab syncing, 3 for spawn, 2 for interpolated spawn
+            await testWorld.TickMultipleAsync(7); // 2 ticks for prefab syncing, 3 for spawn, 2 for interpolated spawn
 
             var foundClient = false;
             var foundServer = false;
@@ -133,7 +164,7 @@ namespace Unity.Netcode.Tests
             Assert.IsFalse(serverCube.gameObject.activeSelf, "sanity check failed");
             serverCube.gameObject.SetActive(true); // triggers the ghost initialization
             // TODO-release@pooling the above SetActive isn't synced properly with entities integration. But then, what does it mean to have a Disabled prefab entities side for Netcode? If we instantiate that prefab client side, it'll be disabled and not processed. Should we sync Disabled status as well and make sure if the server side entity is enabled, it's enabled as well client side? How will that mess with pooling if we go that route? We need to come back to this.
-            await testWorld.TickMultipleAsync(6); // 1 tick for prefab syncing, 3 for spawn, 2 for interpolated spawn
+            await testWorld.TickMultipleAsync(7); // 2 ticks for prefab syncing, 3 for spawn, 2 for interpolated spawn
             var foundObjects = GameObject.FindObjectsByType<EmptyBehaviour>(FindObjectsInactive.Include).Where(b => !b.Ghost.IsPrefab()).ToArray();
             Assert.That(foundObjects.Length, Is.EqualTo(2), "found object count mismatch, expecting 1 client and 1 server object in total"); // 1 server, 1 client
             EmptyBehaviour clientCube = null;
@@ -248,7 +279,7 @@ namespace Unity.Netcode.Tests
             }
 
             serverObject.GetComponent<PredictionCallbackHelper>().OnDestroyEvent += OnDestroy;
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             GameObject clientObject = PredictionCallbackHelper.ClientInstances[0].gameObject;
             clientObject.GetComponent<PredictionCallbackHelper>().OnDestroyEvent += OnDestroy;
 
@@ -454,7 +485,7 @@ namespace Unity.Netcode.Tests
             };
             Netcode.RegisterPrefab(prefab.gameObject);
 
-            await testWorld.TickMultipleAsync(1); // spawning doesn't happen until prefab has been acked, so need to wait a tick
+            await testWorld.TickMultipleAsync(2); // wait for server to receive ghost type ack message from client
 
             var serverObj = Object.Instantiate(prefab);
             var serverGhost = serverObj.GetComponent<GhostObject>();
@@ -527,6 +558,231 @@ namespace Unity.Netcode.Tests
             LogAssert.Expect(LogType.Error, new Regex(".*Ghost was already spawned.*"));
             delayedGhost.Spawn();
             Assert.That(delayedGhost.IsSpawned, Is.True, "a rejected double Spawn() must leave the ghost spawned");
+        }
+
+        [Test(Description = "The server GhostId is assigned before OnGhostSpawn, replicates to the client and never changes afterwards, even when other ghosts spawn later")]
+        public async Task GhostId_AssignedBeforeOnGhostSpawn([Values] PrefabType spawnType)
+        {
+            var delaySpawning = spawnType == PrefabType.DelayedSpawn;
+
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("GhostIdCube", delaySpawning: delaySpawning);
+            await testWorld.TickMultipleAsync(1);
+
+            var serverIdsAtSpawn = new List<int>();
+            var clientIdsAtSpawn = new List<int>();
+            var serverIdAtAwake = 0;
+            prefab.CallbackHolder.OnGhostSpawnEvent += obj =>
+            {
+                var ghost = obj.GetComponent<GhostObject>();
+                if (ghost.IsServer)
+                    serverIdsAtSpawn.Add(ghost.GhostId);
+                else
+                    clientIdsAtSpawn.Add(ghost.GhostId);
+            };
+            if (!delaySpawning)
+            {
+                prefab.CallbackHolder.OnAwake += obj =>
+                {
+                    var ghost = obj.GetComponent<GhostObject>();
+                    if (ghost.IsServer)
+                        serverIdAtAwake = ghost.GhostId;
+                };
+            }
+
+            var serverGhost = Object.Instantiate(prefab).GetComponent<GhostObject>();
+            if (delaySpawning)
+                serverGhost.Spawn();
+
+            Assert.That(serverIdsAtSpawn, Has.Count.EqualTo(1));
+            var firstId = serverIdsAtSpawn[0];
+            Assert.That(firstId, Is.GreaterThan(0), "GhostId must be assigned before OnGhostSpawn");
+            Assert.That(serverGhost.GhostId, Is.EqualTo(firstId));
+            if (!delaySpawning)
+                Assert.That(serverIdAtAwake, Is.EqualTo(firstId));
+
+            var serverEntityManager = serverGhost.World.EntityManager;
+            var ghostOverride = serverEntityManager.GetComponentData<OverrideGhostData>(serverGhost.Entity);
+            Assert.That(ghostOverride.GhostId, Is.EqualTo(firstId), "the override handed to GhostSendSystem must carry the id OnGhostSpawn saw");
+            Assert.That(ghostOverride.SpawnTick.IsValid, Is.False, "the spawn tick is GhostSendSystem's call, the override must not set it");
+
+            var sameFrameGhost = Object.Instantiate(prefab).GetComponent<GhostObject>();
+            if (delaySpawning)
+                sameFrameGhost.Spawn();
+            Assert.That(sameFrameGhost.GhostId, Is.GreaterThan(0));
+            Assert.That(sameFrameGhost.GhostId, Is.Not.EqualTo(firstId), "two spawns in the same frame must get different GhostIds");
+
+            GhostObject clientGhost = null;
+            for (var tick = 0; tick < 20; tick++)
+            {
+                await testWorld.TickMultipleAsync(1);
+                Assert.That(serverGhost.GhostId, Is.EqualTo(firstId), $"server GhostId changed at tick {tick}");
+                Assert.That(serverEntityManager.HasComponent<OverrideGhostData>(serverGhost.Entity), Is.False, $"GhostSendSystem should have consumed the override by tick {tick}");
+                if (clientGhost == null)
+                    clientGhost = PredictionCallbackHelper.ClientInstances.FirstOrDefault(c => c.Ghost.GhostId == firstId)?.Ghost;
+                if (clientGhost != null)
+                    Assert.That(clientGhost.GhostId, Is.EqualTo(firstId), $"client GhostId changed at tick {tick}");
+                if (tick == 10)
+                {
+                    var laterGhost = Object.Instantiate(prefab).GetComponent<GhostObject>();
+                    if (delaySpawning)
+                        laterGhost.Spawn();
+                    Assert.That(laterGhost.GhostId, Is.Not.EqualTo(firstId), "a later spawn must get its own GhostId");
+                }
+            }
+            Assert.That(clientGhost, Is.Not.Null, "the ghost never reached the client");
+            Assert.That(clientIdsAtSpawn, Is.EquivalentTo(serverIdsAtSpawn), "client ids must match the server ids");
+
+            var spawnedGhost = new SpawnedGhost(serverGhost.GhostInfo);
+            Assert.That(Netcode.ResolveGhostObject(spawnedGhost, serverGhost.World), Is.SameAs(serverGhost));
+            Assert.That(Netcode.ResolveGhostObject(spawnedGhost, clientGhost.World), Is.SameAs(clientGhost));
+            Assert.That(Netcode.ResolveGhostObject(spawnedGhost), Is.SameAs(serverGhost), "the active world should be the server world");
+
+            if (!delaySpawning)
+                return;
+
+            serverGhost.Despawn();
+            Assert.Throws<System.InvalidOperationException>(() => _ = serverGhost.GhostId, "GhostId must not be readable after Despawn");
+            await testWorld.TickMultipleAsync(k_TicksBeforeDespawn);
+            Assert.That(Netcode.ResolveGhostObject(spawnedGhost, testWorld.ServerWorld), Is.Null);
+            Assert.That(Netcode.ResolveGhostObject(spawnedGhost, testWorld.ClientWorlds[0]), Is.Null);
+
+            // decoy ghost to trigger netcode's ID reuse. This way a respawn that keeps the same ID is a true invalid case.
+            var decoyGhost = Object.Instantiate(prefab).GetComponent<GhostObject>();
+            decoyGhost.Spawn();
+            serverGhost.Spawn();
+            Assert.That(serverIdsAtSpawn, Has.Count.EqualTo(5), "There should be 5 ghosts. First ghost, same-frame ghost, later ghost, decoy, then the first ghost's re-spawn");
+            var respawnId = serverIdsAtSpawn[4];
+            Assert.That(respawnId, Is.GreaterThan(0), "GhostId must be assigned again before OnGhostSpawn on a re-spawn");
+            Assert.That(respawnId, Is.Not.EqualTo(firstId), "the re-spawn kept its old id; the decoy spawned just before should have taken it if it was recycled");
+            Assert.That(respawnId, Is.Not.EqualTo(decoyGhost.GhostId));
+            Assert.That(serverGhost.GhostId, Is.EqualTo(respawnId));
+            await testWorld.TickMultipleAsync(k_TicksBeforeDespawn);
+            Assert.That(serverGhost.GhostId, Is.EqualTo(respawnId));
+            Assert.That(clientIdsAtSpawn, Is.EquivalentTo(serverIdsAtSpawn), "the re-spawned ghost must replicate with its new GhostId");
+        }
+
+        [Test(Description = "Make sure ghost IDs are released correctly if spawn + despawned in the same frame before ghost send system executes.")]
+        public async Task GhostId_ReleasedInSameFrame()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("Test");
+            var ghost = GameObject.Instantiate(prefab);
+            Assert.That(ghost.Ghost.GhostId, Is.Not.EqualTo(0), "sanity check failed");
+            var expectedGhostId = ghost.Ghost.GhostId;
+            GameObject.Destroy(ghost.gameObject);
+            await testWorld.TickMultipleAsync(10);
+            Assert.That(testWorld.ServerWorld.EntityManager.CreateEntityQuery(typeof(GhostInstance)).IsEmpty, "sanity check failed, server ghost shouldn't be here anymore");
+            var secondGhost = GameObject.Instantiate(prefab);
+            Assert.That(secondGhost.Ghost.GhostId, Is.EqualTo(expectedGhostId), "Ghost IDs are not reusable and are leaking!");
+            await testWorld.TickMultipleAsync(10);
+            Assert.That(secondGhost.Ghost.GhostId, Is.EqualTo(expectedGhostId), "sanity check failed, ghost ID changed after spawn!");
+        }
+
+        [Test(Description = "A client predicted spawn has no GhostId until the server confirms it")]
+        public async Task GhostId_ClientPredictedSpawn_ThrowsUntilServerConfirms()
+        {
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest();
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var spawner = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("Spawner");
+            var predicted = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("PredictedSpawn");
+            await testWorld.TickMultipleAsync(2);
+
+            Object.Instantiate(spawner);
+            await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+            var clientSpawner = PredictionCallbackHelper.ClientInstances[0];
+
+            GhostObject clientPredicted = null;
+            clientSpawner.OnPredictionEvent += _ =>
+            {
+                if (clientPredicted == null && testWorld.GetNetworkTime(clientSpawner.Ghost.World).IsFirstTimeFullyPredictingTick)
+                    clientPredicted = Object.Instantiate(predicted).GetComponent<GhostObject>();
+            };
+            var serverGhost = Object.Instantiate(predicted).GetComponent<GhostObject>();
+
+            await testWorld.TickMultipleAsync(1);
+
+            Assert.That(clientPredicted != null, Is.True, "client predicted spawn should have happened");
+            Assert.Throws<System.InvalidOperationException>(() => _ = clientPredicted.GhostId);
+            Assert.That(clientPredicted.GhostInfo.ghostId, Is.EqualTo(0));
+            Assert.That(serverGhost.GhostId, Is.GreaterThan(0));
+
+            await testWorld.TickMultipleAsync(k_TicksBeforeSpawn);
+
+            Assert.That(clientPredicted != null, Is.True, "the predicted GameObject must be kept once the server confirms it");
+            Assert.That(clientPredicted.GhostId, Is.EqualTo(serverGhost.GhostId));
+            Assert.That(PredictionCallbackHelper.ClientInstances.Count, Is.EqualTo(2), "the server ghost must not spawn a second client instance");
+
+            await testWorld.TickMultipleAsync(10);
+        }
+
+        [Test(Description = "Canary to make sure if assumptions on how ghost IDs behave, that we get flagged by it.")]
+        public async Task GhostId_AssignmentHappensInGhostSendSystem()
+        {
+            // We assume if we set the ghost ID override component, that we'll use that value to set the GhostInstance's value in the send system.
+            // GhostObject sets both, GhostInstance and the override. This means if we change how overrides behave later and for example update the override in a system later,
+            // then GhostObject will be desynced.
+            // This test checks for this assumption.
+            await using var testWorld = new NetCodeTestWorld();
+            await testWorld.SetupGameObjectTest(userSystems: typeof(BeforeGhostSendSystem));
+            await testWorld.ConnectAsync(enableGhostReplication: true);
+            var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("GhostIdCanary");
+            await testWorld.TickMultipleAsync(1);
+
+            var serverEntityManager = testWorld.ServerWorld.EntityManager;
+            // test both ECS ghost and GO ghost.
+            var prefabEntity = serverEntityManager.CreateEntityQuery(typeof(GhostCollectionPrefab)).GetSingletonBuffer<GhostCollectionPrefab>()[0].GhostPrefab;
+            var ecsGhost = serverEntityManager.Instantiate(prefabEntity);
+            var goGhost = Object.Instantiate(prefab).GetComponent<GhostObject>();
+
+            var captured = false;
+            var ecsInstanceBeforeSend = default(GhostInstance);
+            var goInstanceBeforeSend = default(GhostInstance);
+            var goOverrideBeforeSend = default(OverrideGhostData);
+            var ecsHadOverride = false;
+            var ecsHadCleanup = false;
+            var goHadOverride = false;
+            var goHadCleanup = false;
+            testWorld.ServerWorld.GetExistingSystemManaged<BeforeGhostSendSystem>().OnUpdateCallback += world =>
+            {
+                if (captured)
+                    return;
+                captured = true;
+                var em = world.EntityManager;
+                ecsInstanceBeforeSend = em.GetComponentData<GhostInstance>(ecsGhost);
+                ecsHadOverride = em.HasComponent<OverrideGhostData>(ecsGhost);
+                ecsHadCleanup = em.HasComponent<GhostCleanup>(ecsGhost);
+                goInstanceBeforeSend = em.GetComponentData<GhostInstance>(goGhost.Entity);
+                goHadOverride = em.HasComponent<OverrideGhostData>(goGhost.Entity);
+                if (goHadOverride)
+                    goOverrideBeforeSend = em.GetComponentData<OverrideGhostData>(goGhost.Entity);
+                goHadCleanup = em.HasComponent<GhostCleanup>(goGhost.Entity);
+            };
+
+            await testWorld.TickMultipleAsync(1);
+
+            Assert.That(captured, Is.True, "the canary system never ran before GhostSendSystem");
+            Assert.That(ecsInstanceBeforeSend.ghostId, Is.EqualTo(0), "an ECS spawn must still have no GhostId right before GhostSendSystem");
+            Assert.That(ecsHadOverride, Is.False);
+            Assert.That(ecsHadCleanup, Is.False);
+            Assert.That(goInstanceBeforeSend.ghostId, Is.EqualTo(goGhost.GhostId), "a GhostObject spawn must already carry its GhostId right before GhostSendSystem");
+            Assert.That(goHadOverride, Is.True, "a GhostObject spawn must hand its id to GhostSendSystem through OverrideGhostData");
+            Assert.That(goOverrideBeforeSend.GhostId, Is.EqualTo(goInstanceBeforeSend.ghostId), "the override and GhostInstance must agree on the id right before GhostSendSystem");
+            Assert.That(goOverrideBeforeSend.SpawnTick, Is.EqualTo(goInstanceBeforeSend.spawnTick), "the override and GhostInstance must agree on the spawn tick right before GhostSendSystem");
+            Assert.That(goHadCleanup, Is.False);
+
+            var ecsInstance = serverEntityManager.GetComponentData<GhostInstance>(ecsGhost);
+            Assert.That(ecsInstance.ghostId, Is.GreaterThan(0), "GhostSendSystem must have assigned the ECS spawn its GhostId");
+            Assert.That(ecsInstance.ghostId, Is.Not.EqualTo(goGhost.GhostId));
+            Assert.That(Netcode.ResolveGhostObject(new SpawnedGhost(ecsInstance), testWorld.ServerWorld), Is.Null);
+            Assert.That(serverEntityManager.HasComponent<GhostCleanup>(ecsGhost), Is.True);
+            Assert.That(serverEntityManager.HasComponent<GhostCleanup>(goGhost.Entity), Is.True);
+            Assert.That(serverEntityManager.HasComponent<OverrideGhostData>(goGhost.Entity), Is.False);
         }
     }
 }

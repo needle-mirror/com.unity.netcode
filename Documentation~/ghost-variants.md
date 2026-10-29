@@ -47,34 +47,31 @@ You can declare multiple serialization variants for a component. For example, ha
 
 `LocalTransform` only supports a single, uniform `Scale` value. Non-uniform (per-axis) 3D scale is stored separately, in the optional [`PostTransformMatrix`](https://docs.unity3d.com/Packages/com.unity.entities@latest?subfolder=/api/Unity.Transforms.PostTransformMatrix.html) component (a `float4x4`).
 
-Netcode for Entities provides a built-in variant, [`PostTransformMatrix3DScaleVariant`](xref:Unity.Netcode.PostTransformMatrix3DScaleVariant), to replicate this non-uniform scale. Negative (mirrored) per-axis scale is included. Refer to the [sign convention](#sign-convention-for-mirrored-negative-scale) for more information, especially if your matrix carries its own rotation.
-<!--
-TODO GhostObject
-* For **GameObject-layer ghosts** (those using a `GhostObject`, currently behind the `NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL` define), `PostTransformMatrix` defaults to `PostTransformMatrix3DScaleVariant`, so non-uniform scale is replicated out of the box. You can opt out of replicating it per-prefab by enabling **Use Uniform Scale** on the `GhostObject`.
--->
-* For entities ghosts, the default for `PostTransformMatrix` is `DontSerializeVariant`, so existing projects pay no additional bandwidth. Opt in by selecting `PostTransformMatrix3DScaleVariant` on the prefab, or by making it the [default for the type](#assigning-a-default-variant-to-use-for-a-type).
-<!--
-TODO GhostObject
-> [!NOTE]
-> On GameObject-layer ghosts the default is applied as a per-prefab override at registration time, so a project-wide `DefaultVariantSystemBase` rule for `PostTransformMatrix` does not affect them; use the per-prefab options above instead.
--->
+Unity Netcode provides a built-in variant, [`PostTransformMatrix3DScaleVariant`](xref:Unity.Netcode.PostTransformMatrix3DScaleVariant), to replicate this non-uniform scale. Negative (mirrored) per-axis scale is included. Refer to the [sign convention](#sign-convention-for-mirrored-negative-scale) for more information, especially if your matrix carries its own rotation.
 
-The `PostTransformMatrix3DScaleVariant` only replicates the (signed) scale extracted from the `PostTransformMatrix`. Any other changes to the matrix, such as rotation, translation, shear, or arbitrary affine/non-affine effects, aren't replicated. On entities ghosts they are preserved locally on the receiving side (the incoming scale is re-applied on top of the existing matrix, subject to the [sign convention](#sign-convention-for-mirrored-negative-scale)), but they are never sent over the wire. 
-<!--
-TODO GhostObject
-> On GameObject-layer ghosts there is no such preservation: the GameObject sync owns the `PostTransformMatrix` and rewrites it every frame as a pure scale matrix built from `localScale`, so don't author rotation/shear into a `GhostObject`'s `PostTransformMatrix`.
--->
+Whether Unity Netcode uses this variant by default depends on how you author the ghost:
+
+* For [GhostObject](ghostobject/ghostobject-intro.md) ghosts, `PostTransformMatrix` defaults to `PostTransformMatrix3DScaleVariant`, so Unity Netcode replicates non-uniform scale without any extra setup. To stop replicating it for a prefab, enable **Use Uniform Scale** on the GhostObject component. The ghost then has no `PostTransformMatrix`, and `LocalTransform.Scale` holds the scale.
+* For entity-based ghosts, the default for `PostTransformMatrix` is `DontSerializeVariant`, so existing projects pay no additional bandwidth. Opt in by selecting `PostTransformMatrix3DScaleVariant` on the prefab, or by making it the [default for the type](#assigning-a-default-variant-to-use-for-a-type).
+
+> [!NOTE]
+> Unity Netcode applies the GhostObject default as a per-prefab override when it registers the prefab, so a project-wide `DefaultVariantSystemBase` rule for `PostTransformMatrix` doesn't affect GhostObject ghosts. To change the variant for a GhostObject prefab, enable **Use Uniform Scale**, or [select a variant on the prefab](#specifying-which-variant-to-use-on-a-prefab) with `GhostAuthoringInspectionComponent`.
+
+The `PostTransformMatrix3DScaleVariant` only replicates the (signed) scale extracted from the `PostTransformMatrix`. Any other changes to the matrix, such as rotation, translation, shear, or arbitrary affine/non-affine effects, aren't replicated:
+
+* On entity-based ghosts, the receiving side preserves them locally (the incoming scale is re-applied on top of the existing matrix, subject to the [sign convention](#sign-convention-for-mirrored-negative-scale)), but they're never sent over the wire.
+* On GhostObject ghosts, Unity Netcode doesn't preserve them. It owns a GhostObject's `PostTransformMatrix` and rewrites it every frame as a pure scale matrix built from the GameObject's `localScale`, so don't author rotation or shear into it.
 
 You can author your own variant to change how the scale is replicated, such as increasing the quantization precision or using an unquantized field. `Clamp`, `Interpolate` and `InterpolateAndExtrapolate` are all supported. Refer to the `PostTransformMatrix` variant comparison on this page for the code.
 
 > [!NOTE]
-> If your use case needs more than scale replicated for `PostTransformMatrix` (for example rotation/shear, per-axis selection, or the full matrix), please reach out to the Netcode for Entities team on [Unity Discussions](https://discussions.unity.com/c/multiplayer-and-networking) so we can prioritize supporting it. The right trade-off depends heavily on the specific use case and its bandwidth budget.
+> If your use case needs more than scale replicated for `PostTransformMatrix` (for example rotation/shear, per-axis selection, or the full matrix), please reach out to the Unity Netcode team on [Unity Discussions](https://discussions.unity.com/c/multiplayer-and-networking) so we can prioritize supporting it. The right trade-off depends heavily on the specific use case and its bandwidth budget.
 
 ### Sign convention for mirrored (negative) scale
 
 Replication extracts the scale with a convention, implemented by `MatrixScaleHelper`: per-axis magnitude from the matrix column lengths, per-axis sign from the diagonal (`m00`, `m11`, `m22`). For a scale-only matrix, that's exactly the scale you authored.
 
-If your `PostTransformMatrix` carries its own rotation, that rotation can turn diagonal entries negative (rotating past 90° around an axis), and Netcode for Entities replicates those signs as mirrored scale (refer to `MatrixScaleHelper` for why it can't do otherwise):
+If your `PostTransformMatrix` carries its own rotation, that rotation can turn diagonal entries negative (rotating past 90° around an axis), and Unity Netcode replicates those signs as mirrored scale (refer to `MatrixScaleHelper` for why it can't do otherwise):
 
 * **Sending:** the extracted signs are the diagonal's. A matrix authored as yaw(180°) × scale(2, 3, 4) is sent as `(-2, 3, -4)`.
 * **Receiving:** the incoming signs win. Applying a positive replicated scale onto a matrix whose local rotation makes a diagonal entry negative un-mirrors that column. This is stable (re-applying the same scale never flip-flops), but the per-axis signs follow the replicated scale, not your authored rotation/scale split.
@@ -178,13 +175,13 @@ You can also manually select the `DontSerializeVariant` in the ghost component o
 
 ### Preventing a component from supporting variations
 
-There are some situations where you want to prevent a component from having its serialization modified via variants. For example, to ensure that [`GhostInstance`](xref:Unity.Netcode.GhostInstance) is always properly serialized, Netcode for Entities prevents user code from modifying its serialization rules.
+There are some situations where you want to prevent a component from having its serialization modified via variants. For example, to ensure that [`GhostInstance`](xref:Unity.Netcode.GhostInstance) is always properly serialized, Unity Netcode prevents user code from modifying its serialization rules.
 
 To prevent a component from supporting variation, use [`DontSupportPrefabOverridesAttribute`](xref:Unity.Netcode.DontSupportPrefabOverridesAttribute) and an error will be reported at compile time if a `GhostComponentVariation` is defined for that type.
 
 ### Assigning a default variant to use for a type
 
-If multiple variants are available for a type, Netcode for Entities may be unable to infer which variant should be used for serialization. If the default serializer for the type is replicated, that becomes the default. If not, it's considered a conflict and produces runtime exceptions when creating any world (including baking worlds). Netcode for Entities uses a deterministic fallback method to guess which variant to use, but in general it's your responsibility to indicate which variant should be used as the default.
+If multiple variants are available for a type, Unity Netcode may be unable to infer which variant should be used for serialization. If the default serializer for the type is replicated, that becomes the default. If not, it's considered a conflict and produces runtime exceptions when creating any world (including baking worlds). Unity Netcode uses a deterministic fallback method to guess which variant to use, but in general it's your responsibility to indicate which variant should be used as the default.
 
 To specify which variant to use as the default for a given type, you need to create a system that inherits from the
 [`DefaultVariantSystemBase`](xref:Unity.Netcode.DefaultVariantSystemBase) class and implements the `RegisterDefaultVariants` method. For example:

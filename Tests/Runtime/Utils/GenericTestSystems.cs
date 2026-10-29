@@ -31,6 +31,14 @@ namespace Unity.Netcode.Tests
     }
 
     [DisableAutoCreation]
+    [WorldSystemFilter(WorldSystemFilterFlags.ServerSimulation)]
+    [UpdateInGroup(typeof(SimulationSystemGroup), OrderLast = true)]
+    [UpdateBefore(typeof(GhostSendSystem))]
+    internal partial class BeforeGhostSendSystem : BaseCallbackSystem
+    {
+    }
+
+    [DisableAutoCreation]
     [UpdateInGroup(typeof(PredictedSimulationSystemGroup))]
     internal partial class UpdateInPredictionSystem : BaseCallbackSystem
     {

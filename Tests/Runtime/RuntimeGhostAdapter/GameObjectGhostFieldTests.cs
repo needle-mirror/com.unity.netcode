@@ -48,18 +48,18 @@ namespace Unity.Netcode.Tests
             var serverObj = GameObject.Instantiate(prefab);
             // test update value right after spawn
             serverObj.SomeGhostField.Value = toTest;
-            var value = serverObj.SomeBridgedVar.Value;
+            var value = serverObj.SomeBridgedVar.Read();
             value.value = toTest;
-            serverObj.SomeBridgedVar.Value = value;
+            serverObj.SomeBridgedVar.Write(value);
 
             Assert.IsTrue(serverObj.SomeGhostField.Value == toTest);
-            Assert.IsTrue(serverObj.SomeBridgedVar.Value.value == toTest);
+            Assert.IsTrue(serverObj.SomeBridgedVar.Read().value == toTest);
 
             Assert.AreEqual(serverObj.Ghost.Entity, serverObj.SomeGhostField.m_Entity);
             Assert.AreEqual(serverObj.Ghost.World.Unmanaged.SequenceNumber, serverObj.SomeGhostField.m_World.SequenceNumber);
             Assert.IsTrue(serverObj.Ghost.IsServer);
 
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
 
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
 
@@ -68,23 +68,23 @@ namespace Unity.Netcode.Tests
             Assert.IsTrue(clientObj.Ghost.World.IsClient());
 
             Assert.AreEqual(toTest, serverObj.SomeGhostField.Value);
-            Assert.AreEqual(toTest, serverObj.SomeBridgedVar.Value.value);
+            Assert.AreEqual(toTest, serverObj.SomeBridgedVar.Read().value);
             Assert.AreEqual(toTest, clientObj.SomeGhostField.Value);
-            Assert.AreEqual(toTest, clientObj.SomeBridgedVar.Value.value);
+            Assert.AreEqual(toTest, clientObj.SomeBridgedVar.Read().value);
 
             // update existing value
             serverObj.SomeGhostField.Value = toTest * 2;
-            var bridgedValue = serverObj.SomeBridgedVar.Value;
+            var bridgedValue = serverObj.SomeBridgedVar.Read();
             bridgedValue.value = toTest * 2;
-            serverObj.SomeBridgedVar.Value = bridgedValue;
+            serverObj.SomeBridgedVar.Write(bridgedValue);
             Assert.IsTrue(serverObj.SomeGhostField.Value == toTest * 2);
-            Assert.IsTrue(serverObj.SomeBridgedVar.Value.value == toTest * 2);
+            Assert.IsTrue(serverObj.SomeBridgedVar.Read().value == toTest * 2);
 
             await testWorld.TickMultipleAsync(4);
             Assert.AreEqual(toTest * 2, serverObj.SomeGhostField.Value);
-            Assert.AreEqual(toTest * 2, serverObj.SomeBridgedVar.Value.value);
+            Assert.AreEqual(toTest * 2, serverObj.SomeBridgedVar.Read().value);
             Assert.AreEqual(toTest * 2, clientObj.SomeGhostField.Value);
-            Assert.AreEqual(toTest * 2, clientObj.SomeBridgedVar.Value.value);
+            Assert.AreEqual(toTest * 2, clientObj.SomeBridgedVar.Read().value);
         }
 
         [Test(Description = "We're getting expected values at spawn")]
@@ -97,10 +97,9 @@ namespace Unity.Netcode.Tests
             await testWorld.TickMultipleAsync(1);
 
             var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("BasicData");
-            await testWorld.TickMultipleAsync(1); // let some time for the client to ack the new ghost type
             var serverObj = GameObject.Instantiate(prefab);
 
-            await testWorld.TickMultipleAsync(3);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             Assert.AreEqual(0, serverObj.SomeGhostField.Value);
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
             Assert.AreEqual(0, clientObj.SomeGhostField.Value);
@@ -175,12 +174,12 @@ namespace Unity.Netcode.Tests
             var serverBehaviour = serverObj.GetComponent<GhostBehaviourInheritance>();
             serverBehaviour.SomeExtraVar.Value = 123;
             serverBehaviour.SomeGhostField.Value = 321;
-            serverBehaviour.SomeBridgedVar.Value = new SomeBridgedValue() { value = 999 };
+            serverBehaviour.SomeBridgedVar.Write(new SomeBridgedValue() { value = 999 });
             await testWorld.TickMultipleAsync(4);
             var clientBehaviour = GhostBehaviourInheritance.ClientInstances[0] as GhostBehaviourInheritance;
             Assert.AreEqual(123, clientBehaviour.SomeExtraVar.Value);
             Assert.AreEqual(321, clientBehaviour.SomeGhostField.Value);
-            Assert.AreEqual(999, clientBehaviour.SomeBridgedVar.Value.value);
+            Assert.AreEqual(999, clientBehaviour.SomeBridgedVar.Read().value);
 
         }
 
@@ -216,13 +215,13 @@ namespace Unity.Netcode.Tests
                 if (!callbackHelper.Ghost.IsServer) return; // we test client side later, this is a server test
                 testCount++;
                 PerMethodValue oldValueVar = (PerMethodValue)callbackHelper.SomeGhostField.Value;
-                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Value.value;
+                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Read().value;
 
                 // assign before the asserts, so we don't have chaining errors if there's one now
                 callbackHelper.SomeGhostField.Value = (int)newValue;
-                var value = callbackHelper.SomeBridgedVar.Value;
+                var value = callbackHelper.SomeBridgedVar.Read();
                 value.value = (int)newValue;
-                callbackHelper.SomeBridgedVar.Value = value;
+                callbackHelper.SomeBridgedVar.Write(value);
 
                 Assert.AreEqual(oldValueToCheck, oldValueVar);
                 Assert.AreEqual(oldValueToCheck, oldValueBridge);
@@ -252,13 +251,13 @@ namespace Unity.Netcode.Tests
                 executed = true;
                 var callbackHelper = o.GetComponent<PredictionCallbackHelper>();
                 PerMethodValue oldValueVar = (PerMethodValue)callbackHelper.SomeGhostField.Value;
-                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Value.value;
+                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Read().value;
                 Assert.AreEqual(valueBefore, oldValueVar);
                 Assert.AreEqual(valueBefore, oldValueBridge);
                 callbackHelper.SomeGhostField.Value = (int)newValue;
-                var value = callbackHelper.SomeBridgedVar.Value;
+                var value = callbackHelper.SomeBridgedVar.Read();
                 value.value = (int)newValue;
-                callbackHelper.SomeBridgedVar.Value = value;
+                callbackHelper.SomeBridgedVar.Write(value);
             }
 
             void TestAfter(PredictionCallbackHelper o, PerMethodValue expected)
@@ -267,7 +266,7 @@ namespace Unity.Netcode.Tests
                 executed = false;
                 var callbackHelper = o.GetComponent<PredictionCallbackHelper>();
                 PerMethodValue oldValueVar = (PerMethodValue)callbackHelper.SomeGhostField.Value;
-                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Value.value;
+                PerMethodValue oldValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Read().value;
                 Assert.AreEqual(expected, oldValueVar);
                 Assert.AreEqual(expected, oldValueBridge);
             }
@@ -275,9 +274,9 @@ namespace Unity.Netcode.Tests
             void ResetStateToBefore()
             {
                 serverObj.SomeGhostField.Value = (int)PerMethodValue.Before;
-                var bridgedValue = serverObj.SomeBridgedVar.Value;
+                var bridgedValue = serverObj.SomeBridgedVar.Read();
                 bridgedValue.value = (int)PerMethodValue.Before;
-                serverObj.SomeBridgedVar.Value = bridgedValue;
+                serverObj.SomeBridgedVar.Write(bridgedValue);
             }
             async Task TestForAndTick(PerMethodValue value, Awaitable awaitable)
             {
@@ -300,9 +299,9 @@ namespace Unity.Netcode.Tests
             await TestForAndTick(PerMethodValue.kFixedUpdateValue, Awaitable.FixedUpdateAsync());
 
             serverObj.ClearEvents();
-            var someBridgedValue = serverObj.SomeBridgedVar.Value;
+            var someBridgedValue = serverObj.SomeBridgedVar.Read();
             someBridgedValue.value = (int)PerMethodValue.LatestValue;
-            serverObj.SomeBridgedVar.Value = someBridgedValue;
+            serverObj.SomeBridgedVar.Write(someBridgedValue);
             serverObj.SomeGhostField.Value = (int)PerMethodValue.LatestValue;
             await testWorld.TickMultipleAsync(4); // make sure everything is spawned and synced
 
@@ -323,9 +322,9 @@ namespace Unity.Netcode.Tests
             serverObj = GameObject.Instantiate(prefab);
             serverObj.ClearEvents();
             serverObj.SomeGhostField.Value = (int)PerMethodValue.LatestValue;
-            var value1 = serverObj.SomeBridgedVar.Value;
+            var value1 = serverObj.SomeBridgedVar.Read();
             value1.value = (int)PerMethodValue.LatestValue;
-            serverObj.SomeBridgedVar.Value = value1;
+            serverObj.SomeBridgedVar.Write(value1);
 
             int clientExecutionCount = 0;
             void TestClientCanRead(GameObject o)
@@ -334,7 +333,7 @@ namespace Unity.Netcode.Tests
                 if (callbackHelper.Ghost.IsServer) return;
                 clientExecutionCount++;
                 PerMethodValue currentValueVar = (PerMethodValue)callbackHelper.SomeGhostField.Value;
-                PerMethodValue currentValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Value.value;
+                PerMethodValue currentValueBridge = (PerMethodValue)callbackHelper.SomeBridgedVar.Read().value;
                 Assert.AreEqual(PerMethodValue.LatestValue, currentValueBridge);
                 Assert.AreEqual(PerMethodValue.LatestValue, currentValueVar);
             }
@@ -376,17 +375,17 @@ namespace Unity.Netcode.Tests
             var serverHelper = GameObject.Instantiate(prefab);
             serverHelper.SomeGhostField.Value = 321;
             serverHelper.SomeBridgedVar.ValueAsRef.value = 321;
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientHelper = PredictionCallbackHelper.ClientInstances[0];
             Assert.AreEqual(321, clientHelper.SomeGhostField.Value, "sanity check failed");
-            Assert.AreEqual(321, clientHelper.SomeBridgedVar.Value.value, "sanity check failed");
+            Assert.AreEqual(321, clientHelper.SomeBridgedVar.Read().value, "sanity check failed");
 
             // this is a predicted ghost, so we can write to the field client side
             clientHelper.SomeGhostField.Value = 123;
             clientHelper.SomeBridgedVar.ValueAsRef.value = 123;
             await testWorld.TickMultipleAsync(1);
             Assert.AreEqual(321, clientHelper.SomeGhostField.Value, "field should have been rolled back");
-            Assert.AreEqual(321, clientHelper.SomeBridgedVar.Value.value, "field should have been rolled back");
+            Assert.AreEqual(321, clientHelper.SomeBridgedVar.Read().value, "field should have been rolled back");
 
             var interpolatedPrefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("interpolated ghost", autoRegister: false);
             interpolatedPrefab.GetComponent<GhostObject>().DefaultGhostMode = GhostMode.Interpolated;
@@ -394,7 +393,7 @@ namespace Unity.Netcode.Tests
             var serverInterp = GameObject.Instantiate(interpolatedPrefab);
             serverInterp.SomeGhostField.Value = 888;
             serverInterp.SomeBridgedVar.ValueAsRef.value = 888;
-            await testWorld.TickMultipleAsync(6);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientInterp = PredictionCallbackHelper.ClientInstances[1];
 
             // Note: not handling ComponentRef case on purpose. This belongs to entities land (especially if entities introduce a ComponentRef) and N4E already has its own flow. Changing this would be a breaking change for existing users.
@@ -404,7 +403,7 @@ namespace Unity.Netcode.Tests
             });
             Assert.AreEqual(888, clientInterp.SomeGhostField.Value, "value shouldn't have been written to!");
             await testWorld.TickMultipleAsync(1); // Systems are a pipeline, we need systems to execute to get the error on that data
-            Assert.AreEqual(888, clientInterp.SomeBridgedVar.Value.value, "value shouldn't have been written to!");
+            Assert.AreEqual(888, clientInterp.SomeBridgedVar.Read().value, "value shouldn't have been written to!");
             Assert.IsTrue(clientHelper.CanWriteState);
             Assert.IsTrue(serverHelper.CanWriteState);
             Assert.IsFalse(clientInterp.CanWriteState);
@@ -423,7 +422,7 @@ namespace Unity.Netcode.Tests
             var serverMonoBehaviour = GameObject.Instantiate(prefab);
             var serverGO = serverMonoBehaviour.gameObject;
             Object.Destroy(serverMonoBehaviour);
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientMonoBehaviour = PredictionCallbackHelper.ClientInstances[0];
             var clientGO = clientMonoBehaviour.gameObject;
             Object.Destroy(clientMonoBehaviour);
@@ -432,10 +431,10 @@ namespace Unity.Netcode.Tests
 
             // other GhostBehaviours continue working fine
             var otherServer = serverGO.GetComponent<SharedBridgeGhostBehaviourTest>();
-            otherServer.bridge.Value = new SomeBridgedValue() { value = 111 };
+            otherServer.bridge.Write(new SomeBridgedValue() { value = 111 });
             await testWorld.TickMultipleAsync(4);
             var otherClient = clientGO.GetComponent<SharedBridgeGhostBehaviourTest>();
-            Assert.AreEqual(111, otherClient.bridge.Value.value);
+            Assert.AreEqual(111, otherClient.bridge.Read().value);
         }
 
         [Test(Description = "make sure if we have two ghosts, their values are split and are not reusing the same underlying entity")]
@@ -450,14 +449,14 @@ namespace Unity.Netcode.Tests
             var serverObj2 = GameObject.Instantiate(prefab);
             serverObj1.SomeGhostField.Value = 123;
             serverObj2.SomeGhostField.Value = 111;
-            serverObj1.SomeBridgedVar.Value = new SomeBridgedValue() { value = 456 };
-            serverObj2.SomeBridgedVar.Value = new SomeBridgedValue() { value = 444 };
+            serverObj1.SomeBridgedVar.Write(new SomeBridgedValue() { value = 456 });
+            serverObj2.SomeBridgedVar.Write(new SomeBridgedValue() { value = 444 });
             Assert.AreEqual(123, serverObj1.SomeGhostField.Value);
-            Assert.AreEqual(456, serverObj1.SomeBridgedVar.Value.value);
+            Assert.AreEqual(456, serverObj1.SomeBridgedVar.Read().value);
             Assert.AreEqual(111, serverObj2.SomeGhostField.Value);
-            Assert.AreEqual(444, serverObj2.SomeBridgedVar.Value.value);
+            Assert.AreEqual(444, serverObj2.SomeBridgedVar.Read().value);
 
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientObj1 = PredictionCallbackHelper.ClientInstances[0];
             var clientObj2 = PredictionCallbackHelper.ClientInstances[1];
             if (clientObj1.SomeGhostField.Value != 123)
@@ -466,9 +465,9 @@ namespace Unity.Netcode.Tests
                 clientObj2 = PredictionCallbackHelper.ClientInstances[0];
             }
             Assert.AreEqual(123, clientObj1.SomeGhostField.Value);
-            Assert.AreEqual(456, clientObj1.SomeBridgedVar.Value.value);
+            Assert.AreEqual(456, clientObj1.SomeBridgedVar.Read().value);
             Assert.AreEqual(111, clientObj2.SomeGhostField.Value);
-            Assert.AreEqual(444, clientObj2.SomeBridgedVar.Value.value);
+            Assert.AreEqual(444, clientObj2.SomeBridgedVar.Read().value);
         }
 
         [Test(Description = "Make sure GameObject GhostFields still respect change filter versions when writing to components")]
@@ -507,11 +506,11 @@ namespace Unity.Netcode.Tests
             Assert.IsFalse(CheckChangedAndUpdateLastVersion(ComponentType.ReadOnly<SomeBridgedValue>()), "sanity check failed, component shouldn't have been touched here");
 
             await testWorld.TickAsync();
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue(){value = 123};
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue(){value = 123});
             Assert.IsTrue(CheckChangedAndUpdateLastVersion(ComponentType.ReadOnly<SomeBridgedValue>()));
 
             await testWorld.TickAsync();
-            Assert.AreEqual(123, serverObj.SomeBridgedVar.Value.value);
+            Assert.AreEqual(123, serverObj.SomeBridgedVar.Read().value);
             Assert.IsFalse(CheckChangedAndUpdateLastVersion(ComponentType.ReadOnly<SomeBridgedValue>()), "version was changed for a read only operation");
 
             await testWorld.TickAsync();
@@ -524,7 +523,7 @@ namespace Unity.Netcode.Tests
             previousVersion = GetChangeVersion(serverObj.SomeGhostField.m_GeneratedWrapperComponentType);
 
             await testWorld.TickAsync();
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue(){value = 123};
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue(){value = 123});
 
             await testWorld.TickAsync();
             Assert.IsFalse(CheckChangedAndUpdateLastVersion(serverObj.SomeGhostField.m_GeneratedWrapperComponentType), "ghost var component shouldn't have been touched here");
@@ -569,12 +568,12 @@ namespace Unity.Netcode.Tests
             prefab.gameObject.AddComponent<SharedBridgeGhostBehaviourTest>();
             Netcode.RegisterPrefab(prefab.gameObject);
             var serverObj = GameObject.Instantiate(prefab);
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue() { value = 321 };
-            Assert.AreEqual(321, serverObj.gameObject.GetComponent<SharedBridgeGhostBehaviourTest>().bridge.Value.value);
-            await testWorld.TickMultipleAsync(4);
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue() { value = 321 });
+            Assert.AreEqual(321, serverObj.gameObject.GetComponent<SharedBridgeGhostBehaviourTest>().bridge.Read().value);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
-            Assert.AreEqual(321, clientObj.SomeBridgedVar.Value.value);
-            Assert.AreEqual(321, clientObj.gameObject.GetComponent<SharedBridgeGhostBehaviourTest>().bridge.Value.value);
+            Assert.AreEqual(321, clientObj.SomeBridgedVar.Read().value);
+            Assert.AreEqual(321, clientObj.gameObject.GetComponent<SharedBridgeGhostBehaviourTest>().bridge.Read().value);
         }
 
         public struct SomeRandomComponent : IComponentData
@@ -762,16 +761,16 @@ namespace Unity.Netcode.Tests
             await testWorld.ConnectAsync(enableGhostReplication: true);
             var prefab = GhostObjectUtils.CreateDelayedSpawnPredictionCallbackHelperPrefab("DelayedGhostField", delaySpawning: true);
 
-            int ticksBeforeReplication = 4;
+            int ticksBeforeReplication = 5;
 
             var serverObj = Object.Instantiate(prefab);
             var serverGhost = serverObj.GetComponent<GhostObject>();
 
             var initialValue = 3;
             serverObj.SomeGhostField.Value = initialValue;
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=initialValue};
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue{value=initialValue});
             Assert.That(serverObj.SomeGhostField.Value, Is.EqualTo(initialValue), "GhostField write while unspawned should be readable while unspawned");
-            Assert.That(serverObj.SomeBridgedVar.Value.value, Is.EqualTo(initialValue), "GhostComponentRef write while unspawned should be readable while unspawned");
+            Assert.That(serverObj.SomeBridgedVar.Read().value, Is.EqualTo(initialValue), "GhostComponentRef write while unspawned should be readable while unspawned");
 
             serverGhost.Spawn();
             await testWorld.TickMultipleAsync(ticksBeforeReplication);
@@ -780,24 +779,24 @@ namespace Unity.Netcode.Tests
             Assert.That(PredictionCallbackHelper.ClientInstances.Count,  Is.EqualTo(1), "Client object should have been spawned");
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
             Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(initialValue), "GhostField value should be replicated to the client on spawn");
-            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(initialValue), "GhostComponentRef value should be replicated to the client on spawn");
+            Assert.That(clientObj.SomeBridgedVar.Read().value, Is.EqualTo(initialValue), "GhostComponentRef value should be replicated to the client on spawn");
 
             var updatedValue = initialValue + 1;
             serverObj.SomeGhostField.Value = updatedValue;
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=updatedValue};
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue{value=updatedValue});
 
             await testWorld.TickMultipleAsync(ticksBeforeReplication);
             Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(updatedValue), "GhostField write while spawned should be synchronized as normal");
-            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(updatedValue), "GhostComponentRef write while spawned should be synchronized as normal");
+            Assert.That(clientObj.SomeBridgedVar.Read().value, Is.EqualTo(updatedValue), "GhostComponentRef write while spawned should be synchronized as normal");
 
             serverGhost.Despawn();
             await testWorld.TickMultipleAsync(ticksBeforeReplication);
             Assert.That(serverObj.SomeGhostField.Value, Is.EqualTo(updatedValue), "GhostField value should still be readable after despawn");
-            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(updatedValue), "GhostComponentRef value should still be readable after despawn");
+            Assert.That(clientObj.SomeBridgedVar.Read().value, Is.EqualTo(updatedValue), "GhostComponentRef value should still be readable after despawn");
 
             var thirdValue = updatedValue + 1;
             serverObj.SomeGhostField.Value = thirdValue;
-            serverObj.SomeBridgedVar.Value = new SomeBridgedValue{value=thirdValue};
+            serverObj.SomeBridgedVar.Write(new SomeBridgedValue{value=thirdValue});
 
             serverGhost.Spawn();
             await testWorld.TickMultipleAsync(ticksBeforeReplication);
@@ -805,7 +804,7 @@ namespace Unity.Netcode.Tests
             // Grab a reference to the newly created client entity
             clientObj = PredictionCallbackHelper.ClientInstances[0];
             Assert.That(clientObj.SomeGhostField.Value, Is.EqualTo(thirdValue), "GhostField the value written between spawns should be replicated");
-            Assert.That(clientObj.SomeBridgedVar.Value.value, Is.EqualTo(thirdValue), "GhostComponentRef the value written between spawns should be replicated");
+            Assert.That(clientObj.SomeBridgedVar.Read().value, Is.EqualTo(thirdValue), "GhostComponentRef the value written between spawns should be replicated");
         }
     }
 

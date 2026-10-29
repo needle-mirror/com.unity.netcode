@@ -57,7 +57,7 @@ An additional complication involved in prediction switching is that you may have
 ## Additional resources
 
 - [Introduction to prediction](intro-to-prediction.md)
-- [Prediction in Netcode for Entities](prediction-n4e.md)
+- [Prediction in Unity Netcode](prediction-n4e.md)
 - [Prediction smoothing](prediction-smoothing.md)
 - [Prediction edge cases and known issues](prediction-details.md)
 - [Prediction Tracing Tool](testing/prediction-tracing-tool.md)

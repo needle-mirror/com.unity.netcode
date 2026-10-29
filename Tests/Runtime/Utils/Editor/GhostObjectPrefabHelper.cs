@@ -67,7 +67,6 @@ namespace Unity.Netcode.Tests
             }
 
             ghost.SkipAutomaticPrefabRegistration = !autoRegister;
-            ghost.SingleWorldHostInterpolationSmoothing = SingleWorldHostInterpolationMode.Disabled; // most tests assume the value is the predicted one. Shouldn't add smoothing that'd mess with values there
             GameObject prefab;
 
             // With builds, we can't create asset prefabs dynamically. So we artificially create it here.

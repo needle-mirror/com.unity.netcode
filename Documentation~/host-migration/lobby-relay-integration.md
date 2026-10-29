@@ -1,6 +1,6 @@
 # Lobby and Relay integration
 
-Integrate with Unity Lobby and Unity Relay to enable host migration in Netcode for Entities.
+Integrate with Unity Lobby and Unity Relay to enable host migration in Unity Netcode.
 
 The information on this page requires the use of the Multiplayer Services SDK (com.unity.services.multiplayer) package, as outlined in the [host migration requirements](host-migration-requirements.md).
 

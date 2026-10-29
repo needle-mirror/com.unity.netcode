@@ -9,7 +9,7 @@ Networked games experience unavoidable [latency](https://docs-multiplayer.unity3
 One approach to addressing latency is to have client authority, allowing clients to simulate gameplay themselves and send the results to the server, which trusts that the given states are correct. However, this approach is susceptible to cheating like teleportation and flying cheats or even passing `nan` to crash the server and passing out of bounds values.
 Client authority also results in a distributed simulation which requires additional [conflict resolution logic](https://docs-multiplayer.unity3d.com/netcode/current/learn/dealing-with-latency/#issue-world-consistency) when clients disagree about the state of the game. For example, two players who both say that their own character controller is sitting in a seat.
 
-To maintain server authority while still having a responsive game, Netcode for Entities instead employs client prediction.
+To maintain server authority while still having a responsive game, Unity Netcode instead employs client prediction.
 
 ## Client prediction
 
@@ -21,7 +21,7 @@ This is great for responsiveness, since clients see the results of their inputs 
 
 ### Mispredictions
 
-If the server state matches the client's predicted state when a snapshot is received, there should be no visual changes and the client will continue simulating as normal. If there is a discrepancy in the two states, however, a correction occurs and the client's instant replay from the snapshot's state will show a different result. This is referred to as a misprediction, and can be mitigated using [prediction smoothing](prediction-smoothing.md).
+If the server state matches the client's predicted state when a snapshot is received, there should be no visual changes and the client will continue simulating as normal. If there is a discrepancy in the two states, however, a correction occurs and the client's instant replay from the snapshot's state will show a different result. This is referred to as a misprediction, and can be mitigated using [prediction error smoothing](prediction-smoothing.md).
 
 ### CPU usage
 
@@ -67,7 +67,7 @@ Note that the server can still send data every simulation ticks, but to differen
 
 ### Client
 
-For all client predicted ghosts, the client attempts to run the same simulation as the server. However, because the client runs on a variable render refresh rate, the actual client simulation tick rate is a bit different from the server (see [partial ticks](#partial-ticks)). For simplicity, the examples below assume that the client runs identically to the server.
+For all client predicted ghosts, the client attempts to run the same simulation as the server. The client runs on a variable render refresh rate, so it can either predict only on frames that contain a full tick and interpolate visuals in between (the default for projects created with 7.0+, refer to the [upgrade guide](upgrade-guide.md#partial-ticks-are-now-a-project-setting)), or predict every frame with [partial ticks](#partial-ticks), in which case the actual client simulation tick rate is a bit different from the server. For simplicity, the examples below assume that the client runs identically to the server.
 
 To ensure that the server receives input before the next update, the client simulation needs to be ahead of the server, so that the input's tick matches the server's current simulation tick.
 This means that the client is predicting the state of the world slightly ahead of the server, using its own inputs.
@@ -130,6 +130,8 @@ Note that [partial ticks](#partial-ticks) will also rollback to the previous com
 
 Clients can run at a variable frame rate to ensure that visuals are as smooth as possible for your players. The client still executes deterministic parts of the simulation at the same fixed rate as the server, but can execute partial ticks in between for smoothness. For example, a client running at 120 FPS with a simulation rate of 30 ticks per second can run one full tick, then three partial ticks, then one full tick again and so on.
 
+Partial ticks are a project-wide choice, set with **Partial Tick Mode Selection** on your NetcodeConfig asset ([`NetcodeConfig.PartialTickModeSelection`](xref:Unity.Netcode.NetcodeConfig.PartialTickModeSelection)). **Full Ticks Only** is the default for projects created with 7.0+, refer to [Full ticks only](#full-ticks-only). Older projects keep **Partial Ticks**, refer to the [upgrade guide](upgrade-guide.md#partial-ticks-are-now-a-project-setting). The setting applies to everything in the `PredictedSimulationSystemGroup`: ECS systems and [`GhostBehaviour.PredictionUpdate`](xref:Unity.Netcode.GhostBehaviour.PredictionUpdate) alike.
+
 - Deterministic ticks are called "full ticks".
   - Full ticks always have a `deltaTime` of 1/simulation rate.
 - Ticks that execute in between full ticks are called partial ticks.
@@ -181,6 +183,24 @@ The `GhostUpdateSystem` restores the predicted ghosts' state using the backup of
 - In case of continuation, the `FirstPredictionTick` and `IsFinalPredictionTick` coincide. `IsPartialTick` is true.
 - In case one or more full ticks need to be simulated, `FirstPredictionTick` is the tick for which a full resimulation is done.
 
+#### Full ticks only
+
+With `NetcodeConfig.PartialTickMode.FullTicksOnly` (the default for projects created with 7.0+), the prediction loop only runs full ticks. On a frame that falls between two ticks, the client still rolls back and re-simulates whatever a new snapshot requires, but doesn't run the trailing partial tick: predicted ghosts stay at their last full tick state. This is the same model as a [single-world host](single-world-host-mode.md#limitations-and-considerations), which never runs partial ticks.
+
+Partial ticks are simulation noise from a gameplay point of view: they get rolled back and resimulated on the next full tick. Skipping them keeps every predicted step a whole tick (closer to a classic `FixedUpdate` flow) and saves the CPU cost of re-simulating a partial step every frame, at the cost of the following:
+
+- **Frames between ticks don't move predicted ghosts.** At a frame rate higher than the tick rate, a predicted ghost's transform only changes on frames that contain a full tick. To smooth the rendered transform in between, enable **Full Tick Smoothing** on the ghost's prefab (refer to [`BaseGhostSettings.FullTickSmoothing`](xref:Unity.Netcode.BaseGhostSettings.FullTickSmoothing)). This interpolates the ghost's `LocalToWorld` between the last two full ticks, while `LocalTransform` stays tick accurate. It introduces roughly half a tick of render latency on average. The same setting drives the host smoothing of a single-world host, so a ghost is smoothed the same way whether it's predicted on a client or simulated on the host. It's disabled by default, and on clients it only stays on predicted instances.
+- **Up to one tick of extra input latency for owner predicted ghosts.** Input gathered during a frame that ends on a partial tick is first simulated when that tick runs in full, instead of being previewed immediately. The latest buffered input is written back into the input component before every gather (refer to [How it works](command-stream.md#how-it-works)), so write inputs in `GhostInputSystemGroup` only, anything written elsewhere is overwritten.
+
+Full ticks only doesn't mean the `deltaTime` of a predicted step is constant. With [prediction step batching](#batching-and-catch-up), rollback resimulation can batch multiple ticks into a single step, with a `deltaTime` that's a multiple of the simulation tick delta time.
+
+Outside the prediction loop, `NetworkTime.IsPartialTick` and `NetworkTime.ServerTickFraction` still describe where the frame sits between two ticks in both modes, which is what the smoothing above uses.
+
+On a frame with no new full tick to predict, [`NetworkTime.IsOffFrame`](xref:Unity.Netcode.NetworkTime.IsOffFrame) is true on the client, like on a single-world host. Use it to skip per-tick work on those frames, refer to [Execute expensive operations during off frames](optimization/off-frame.md).
+
+> [!NOTE]
+> Full tick smoothing is one of three smoothing features in Netcode, refer to [Smoothing](prediction.md#smoothing) for how it differs from prediction error smoothing and prediction switching smoothing. Server corrections blend in over the following tick like any other movement (teleports further than the smoothing distance snap). With partial ticks enabled, it has no effect on clients: prediction already moves the ghost every frame.
+
 ### Batching and catch-up
 
 If your client or server aren't able to simulate all the required ticks at a specific rate (if they are having performance issues where real `deltaTime` is greater than target `deltaTime`), then Netcode tries to batch ticks together by running fewer ticks with higher `deltaTimes`. See [this page for how to configure this](client-server-worlds.md#configure-the-server-fixed-update-loop).
@@ -192,7 +212,7 @@ To help preserve determinism, if your inputs change between two ticks, Netcode w
 
 [Single-world hosts](client-server-worlds.md) can have off frames, where no netcode simulation code executes. These off frames can occur because the client runs at a variable frame rate (for presentation), but simulates on a fixed tick rate (for netcode simulation).
 
- > [!NOTE] The `InitializationSystemGroup`, `SimulationSystemGroup`, and `PresentationSystemGroup` still run on these off-frames, but system groups defined by Netcode for Entities will not (see `NetcodeHostRateManager`).
+ > [!NOTE] The `InitializationSystemGroup`, `SimulationSystemGroup`, and `PresentationSystemGroup` still run on these off-frames, but system groups defined by Unity Netcode will not (see `NetcodeHostRateManager`).
 
 You can [use off frames to optimize the performance of your project](optimization/off-frame.md). For example, you can still execute visual-related systems during an off frame. `ServerTick` will be the last tick calculated when a tick executed. `InputTargetTick` will be the next tick, since you're gathering inputs for the next netcode simulation tick.
 -->
@@ -205,7 +225,7 @@ Clients have the interpolation and prediction timeline which behave differently.
 
 ## Additional resources
 
-- [Prediction in Netcode for Entities](prediction-n4e.md)
+- [Prediction in Unity Netcode](prediction-n4e.md)
 - [Prediction smoothing](prediction-smoothing.md)
 - [Prediction switching](prediction-switching.md)
 - [Prediction edge cases and known issues](prediction-details.md)

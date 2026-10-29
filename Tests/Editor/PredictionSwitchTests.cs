@@ -480,7 +480,8 @@ namespace Unity.Netcode.Tests
                 testWorld.Tick();
 
                 clientTime = testWorld.GetNetworkTime(testWorld.ClientWorlds[0]);
-                Assert.AreEqual(0, clientTime.PredictedTickIndex);
+                // The loop still runs without predicted ghosts, but only continues (last full tick, target tick, partial tick): no rollback.
+                Assert.That(clientTime.PredictedTickIndex, Is.LessThanOrEqualTo(3));
 
                 // Run to the max ticks (2 less because we predict 2 ticks ahead)
                 var numTicks = CommandDataUtility.k_CommandDataMaxSize - 2;

@@ -30,7 +30,7 @@ namespace Unity.Netcode.Tests
 
             prefab.CallbackHolder.OnPrediction += PredictionLogic;
             var server = GameObject.Instantiate(prefab);
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var client = PredictionCallbackHelper.ClientInstances[0];
 
             TracingDataAccess.Config.Data.EnableTracing = true;
@@ -60,7 +60,7 @@ namespace Unity.Netcode.Tests
             firstTick.PerSystemData[firstSystem].MainGameTracingState
                 .m_RawStateSave.stateSave
                 .TryGetComponentData(new SavedEntityID(server.Ghost.GhostInfo), out LocalTransform savedTransform);
-            Assert.AreEqual(new float3(4, 4, 4), savedTransform.Position);
+            Assert.AreEqual(new float3(5, 5, 5), savedTransform.Position);
         }
 
         static void AssertNoDiffAboveEpsilon(in DiffInfo diffInfo, string worldName)

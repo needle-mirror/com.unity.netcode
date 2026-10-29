@@ -1,6 +1,6 @@
 # Physics
 
-Netcode for Entities has some integration with [Unity Physics](https://docs.unity3d.com/Packages/com.unity.physics@latest?subfolder=/manual/index.html) to make it easier to use physics in a networked game. The integration handles interpolated ghosts with physics, and support for predicted ghosts with physics.
+Unity Netcode has some integration with [Unity Physics](https://docs.unity3d.com/Packages/com.unity.physics@latest?subfolder=/manual/index.html) to make it easier to use physics in a networked game. The integration handles interpolated ghosts with physics, and support for predicted ghosts with physics.
 
 The integration works without any configuration, but assumes that all dynamic physics objects are ghosts, so either fully simulated by the server (interpolated ghosts), or by both with the client also simulating forward (at predicted/server tick) and server correcting prediction errors (predicted ghosts), the two types can be mixed together. To run the physics simulation only locally for certain objects some setup is required.
 
@@ -32,7 +32,7 @@ In particular:
 
 Predicted physics means that the physics simulation runs in the prediction loop (possibly multiple times per update from the tick of the last received snapshot update) on the client, as well as running normally on the server.
 
-During initialization, Netcode moves the `PhysicsSystemGroup` and all `FixedStepSimulationSystemGroup` systems into the `PredictedFixedStepSimulationSystemGroup`. This group is the predicted version of `FixedStepSimulationSystemGroup`, so everything here will be called multiple times up to the required number of predicted ticks. These groups are then only updated when there is actually a dynamic predicted physics ghost present in the world.
+During initialization, Netcode moves the `PhysicsSystemGroup` and all `FixedStepSimulationSystemGroup` systems into the `PredictedFixedStepSimulationSystemGroup`. This group is the predicted version of `FixedStepSimulationSystemGroup`, so everything here will be called multiple times up to the required number of predicted ticks. On clients, these groups run once the client has a valid server tick, even when no predicted physics ghosts exist. To change when physics steps, refer to [Physics run mode](#physics-run-mode).
 
 All predicted ghosts with physics components run this kind of simulation when they are dynamic. Like with interpolated ghosts, the `Simulate` tag will be enabled/disabled as appropriate at the beginning of each predicted frame, but this time multiple simulation steps might be needed.
 
@@ -46,35 +46,25 @@ When using predicted physics the client will see his predicted physics objects a
 
 ## Requirements for predicted physics
 
-Because the `PhysicsSystemGroup` is moved to the `PredictedFixedStepSimulationSystemGroup` at the beginning of the first world update, the `PhysicsSystemGroup` only updates when the `PredictedFixedStepSimulationSystemGroup` does.
+Because the `PhysicsSystemGroup` is moved to the `PredictedFixedStepSimulationSystemGroup` at the beginning of the first world update (unless the physics run mode is `UserControlled`), the `PhysicsSystemGroup` only updates when the `PredictedFixedStepSimulationSystemGroup` does.
 
-The `PredictedFixedStepSimulationSystemGroup` is part of the `PredictedSimulationSystemGroup`, and the `PredictedSimulationSystemGroup` requires that:
+The `PredictedFixedStepSimulationSystemGroup` is part of the `PredictedSimulationSystemGroup`, which on clients runs once the client has a valid server tick: a singleton `NetworkStreamInGame` must exist in the world, and a snapshot must have been received. (`ClientTickRate.PredictionLoopUpdateMode` is deprecated. Its `RequirePredictedGhost` value, which existing `NetcodeConfig` assets may still have saved, additionally requires predicted ghosts to exist.)
 
-- A singleton `NetworkStreamInGame` exist in the world. This is a mandatory condition.
-- Predicted ghosts must exist in the world. This is a mandatory condition.
-
-Further requirements are imposed by the `RateManager` assigned to the `PredictedFixedStepSimulationSystemGroup` and the `PhysicsSystemGroup` by Netcode for Entities:
+Further requirements are imposed by the `RateManager` assigned to the `PredictedFixedStepSimulationSystemGroup`:
 
 - The system must run at fixed tick rate.
 - Physics doesn't run for [partial ticks](intro-to-prediction.md#partial-ticks), unless configured to run at a tick rate faster than the `ClientServerTickRate.SimulationTickRate`.
-- Netcode for Entities further imposes that `Kinematic` entities must exist (they have a `PhysicsVelocity` component) or lag compensation must be enabled.
 
-If any of these conditions is false at any given time, the `PhysicsSystemGroup` will not update.
+### Physics run mode
 
-### Mitigating entities and lag compensation requirements
+Set the physics run mode project-wide with `NetcodeConfig.PhysicsRunMode`. To override it for a scene, add a `NetcodePhysicsConfig` and set its `PhysicGroupRunMode` to anything other than `InheritOrAuto` (the default).
 
-There may be some situations where you want physics simulation to run, even if there are no predicted entities in a given scene. For example, when ray casting against the ground in a scene with only interpolated ghosts present.
+| Physics run mode        | Physics runs                                                                                                                              |
+|-------------------------|-------------------------------------------------------------------------------------------------------------------------------------------|
+| `AlwaysRun` (default)   | On every prediction tick, whether or not any physics entities exist.                                                                      |
+| `UserControlled`        | Never. Netcode leaves the physics systems in the `FixedStepSimulationSystemGroup` and never changes `Physics.simulationMode`, either for you to step physics inside the prediction loop yourself, or to leave physics to the engine because something else owns it. Predicted physics ghosts need the former: a `GhostRigidbody` under the engine's `FixedUpdate` simulation is stepped out of sync with the ticks and never re-simulated on rollback. |
 
-In these cases, you can configure the behavior of `ClientTickRate.PredictionLoopUpdateMode` and `NetcodePhysicsConfig.PhysicGroupRunMode` to make physics simulations run despite not meeting the [requirements](#requirements-for-predicted-physics) described above.
-
-| `ClientTickRate.PredictionLoopUpdateMode` | `NetcodePhysicsConfig.PhysicGroupRunMode`     |                                                                          |
-|-----------------------------------------|---------------------------------------------|--------------------------------------------------------------------------|
-| `RequirePredictedGhost` (default setting) | `LagCompensationEnabledOrKinematicGhosts` (*) | Fixed tick rate and predicted ghosts and (kinematic or lag compensation) |
-|                                         | `LagCompensationEnabledOrAnyPhysicsEntities`  | Fixed tick rate and predicted ghosts and (lag compensation or colliders)  |
-|                                         | `AlwaysRun`                                   | Fixed tick rate and predicted ghosts                                     |                                                     |
-| `AlwaysRun`                              | `LagCompensationEnabledOrKinematicGhosts`     | Fixed tick rate and (kinematic or lag compensation)                      |
-|                                         | `LagCompensationEnabledOrAnyPhysicsEntities`  | Fixed tick rate and (lag compensation or colliders)                      |
-|                                         | `AlwaysRun`                                   | Fixed tick rate and                                                      |                                            |
+`LagCompensationEnabledOrKinematicGhosts` and `LagCompensationEnabledOrAnyPhysicsEntities` are deprecated aliases of `AlwaysRun`.
 
 ## Client-only physics simulation with multiple physics worlds
 

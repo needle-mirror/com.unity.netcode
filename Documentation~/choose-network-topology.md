@@ -1,8 +1,8 @@
 # Choose a network topology
 
-Compare the network topologies that Netcode for Entities supports so you can choose the one that fits your game's hosting, performance, and scaling needs.
+Compare the network topologies that Unity Netcode supports so you can choose the one that fits your game's hosting, performance, and scaling needs.
 
-Netcode for Entities uses a server-authoritative model with client-side prediction, so every session has one authoritative server and one or more clients. The network topology determines where that server runs: on dedicated hardware in a client-server topology, or on one of the players' own machines in a client-hosted topology. Your choice affects hosting cost, how much you trust the host, and how easily you can move to a dedicated server later.
+Unity Netcode uses a server-authoritative model with client-side prediction, so every session has one authoritative server and one or more clients. The network topology determines where that server runs: on dedicated hardware in a client-server topology, or on one of the players' own machines in a client-hosted topology. Your choice affects hosting cost, how much you trust the host, and how easily you can move to a dedicated server later.
 
 Both topologies build on the same client and server worlds. For background on how those worlds communicate, refer to [Client and server worlds networking model](client-server-worlds.md).
 
@@ -22,7 +22,7 @@ Use a client-server topology when:
 
 In a client-hosted topology, one player's machine runs the authoritative server and also acts as a client for that player. Other players connect to the host remotely, as they would to a dedicated server. This removes the need to provision and pay for dedicated server hardware, at the cost of placing the authoritative simulation on a player-controlled machine. Connecting remote players to a client-hosted server requires a relay server. Refer to [Connect using a relay server](networking-using-relay.md).
 
-Netcode for Entities supports two client-hosted setups that differ in how the host runs its client and server logic: binary-worlds host mode and single-world host mode. To add the ability to transfer the host role to another player when the host leaves, refer to [Host migration](host-migration/host-migration.md).
+Unity Netcode supports two client-hosted setups that differ in how the host runs its client and server logic: binary-worlds host mode and single-world host mode. To add the ability to transfer the host role to another player when the host leaves, refer to [Host migration](host-migration/host-migration.md).
 
 ### Binary-worlds host mode
 

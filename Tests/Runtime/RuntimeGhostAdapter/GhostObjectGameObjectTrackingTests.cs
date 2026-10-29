@@ -515,7 +515,7 @@ namespace Unity.Netcode.Tests
             {
                 serverObj.GetComponent<GhostObject>().Spawn();
             }
-            await testWorld.TickMultipleAsync(4);
+            await testWorld.TickUntilClientsHaveAllGhostsAsync();
             var clientObj = PredictionCallbackHelper.ClientInstances[0];
 
             void OnDestroy(GameObject gameObject)
@@ -533,8 +533,8 @@ namespace Unity.Netcode.Tests
                 // just want to check if we can access entity components at all
                 gameObject.WorldExt().EntityManager.GetComponentData<LocalTransform>(gameObject.EntityExt(isPrefab: false)); // TODO-release it's possible to already have released the entity here. So should destroy the entity in an ECB instead? And destroy it later? Right now users can prevent the entity from being destroyed by calling base.OnDestroy after they do their entity related stuff. but it's a bit of a gotcha. This WILL go away as soon as we have entities integration though, since then the entity lifecycle will be managed engine side.
 
-                behaviour.Input.Value = new DummyInput() { value = 123 };
-                Assert.IsTrue(behaviour.Input.Value.value == 123);
+                behaviour.Input.Write(new DummyInput() { value = 123 });
+                Assert.IsTrue(behaviour.Input.Read().value == 123);
                 Assert.IsTrue(ghostObject.World.EntityManager.GetComponentData<DummyInput>(ghostObject.Entity).value == 123);
             }
 

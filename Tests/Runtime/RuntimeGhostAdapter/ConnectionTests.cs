@@ -135,10 +135,11 @@ namespace Unity.Netcode.Tests
         }
 
         [Test(Description = "Test spawning logic can happen as expected")]
-        public async Task TestSpawnerLogic()
+        public async Task TestSpawnerLogic([Values] bool autoReplication)
         {
             bool isHost = NetCodeTestWorld.OverrideUseSingleWorldHost;
             await using var testWorld = new NetCodeTestWorld();
+            NetcodeConfig.Global.AutomaticStateReplication = autoReplication;
             await testWorld.SetupGameObjectTest(clientCount: 0, serverCount: 0, singleWorldHostCount: 0, userSystems: typeof(TestMessageReceiver));
 
             var prefab = GhostObjectUtils.CreatePredictionCallbackHelperPrefab("BasicData");
@@ -160,8 +161,12 @@ namespace Unity.Netcode.Tests
 
             await testWorld.TickMultipleAsync(30);
             Assert.AreEqual(isHost ? 2 : 1, GetGhostObjectsForWorld(testWorld.ServerWorld).Count());
-            Assert.AreEqual(0, GetGhostObjectsForWorld(testWorld.ClientWorlds[0]).Count(), "NetworkStreamInGame isn't expected to be enabled yet");
+            if (autoReplication)
+                Assert.AreEqual(isHost ? 2 : 1, GetGhostObjectsForWorld(testWorld.ClientWorlds[0]).Count(), "NetworkStreamInGame should have been added automatically on both sides, so ghosts should already have replicated");
+            else
+                Assert.AreEqual(0, GetGhostObjectsForWorld(testWorld.ClientWorlds[0]).Count(), "NetworkStreamInGame isn't expected to be enabled yet");
 
+            // There is no harm in enabling replication when it's already enabled (if in game was automatic)
             Netcode.AllConnections[0].EnableGhostReplication(true);
             additionalClientWorld.LocalConnection.EnableGhostReplication(true);
             await testWorld.TickMultipleAsync(6);
@@ -289,6 +294,7 @@ namespace Unity.Netcode.Tests
 
             Netcode.RequestDisconnectAllClients();
             await testWorld.TickAsync();
+            Assert.Throws<ArgumentException>(() => Netcode.Shutdown(disposeWorld: false, reset: true));
             Netcode.Shutdown(disposeWorlds);
             if (testIdempotence)
                 Netcode.Shutdown(disposeWorlds);
@@ -300,6 +306,9 @@ namespace Unity.Netcode.Tests
                 Assert.AreEqual(disposeWorlds ? 0 : 1, allGhosts.Length, "all ghosts should have been despawned. If we keep the server world, then we don't take ownership over those ghosts and let them be.");
             }
 
+            Assert.IsTrue(Netcode.Instance is TestNetcode);
+            if (withSpawnedGhosts)
+                Assert.IsTrue(Netcode.Instance.m_OfflineCache.m_PrefabPlaceholder.Contains(prefab));
             if (disposeWorlds)
             {
                 Assert.AreEqual(0, ClientServerBootstrap.ClientWorlds.Count);

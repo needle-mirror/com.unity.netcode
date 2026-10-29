@@ -40,8 +40,7 @@ namespace Unity.Netcode.Tests
                 testWorld.GoInGame();
 
                 // Let the game run for a bit so the ghosts are spawned on the client
-                for (int i = 0; i < 4; ++i)
-                    testWorld.Tick();
+                testWorld.TickUntilClientsHaveAllGhosts();
 
                 var ghostCount = testWorld.GetSingleton<GhostCount>(testWorld.ClientWorlds[0]);
                 // Validate that the ghost was deleted on the cliet

@@ -2,7 +2,7 @@
 
 Manage serialization costs to optimize the performance of your game.
 
-When a `GhostField` changes, its data is serialized and synchronized over the network. If a job has write access to a `GhostField`, then Netcode for Entities checks if the job caused the data to change. The data is serialized and compared with the previously synchronized version, and if it hasn't changed then the newly serialized result is discarded.
+When a `GhostField` changes, its data is serialized and synchronized over the network. If a job has write access to a `GhostField`, then Unity Netcode checks if the job caused the data to change. The data is serialized and compared with the previously synchronized version, and if it hasn't changed then the newly serialized result is discarded.
 
 For this reason, it's important to ensure that no jobs have write access to data if it isn't going to change.
 
@@ -14,7 +14,7 @@ This method is effective for predictable ghost data such as timers, linear movem
 
 However, there are some downsides to a three-baseline predictive delta compression:
 
-* It requires Netcode for Entities to continue sending snapshots to the client about a ghost, even if the ghost's data hasn't changed.
+* It requires Unity Netcode to continue sending snapshots to the client about a ghost, even if the ghost's data hasn't changed.
 * The CPU encoding cost (on the server) is slightly higher.
 * The CPU decoding cost (on the client) is also slightly higher, particularly for `GhostFields` that change infrequently.
 

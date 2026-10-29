@@ -6,7 +6,6 @@ using Unity.Entities;
 using Unity.Netcode.LowLevel.Unsafe;
 using Unity.Transforms;
 using UnityEngine;
-using Unity.Burst;
 using Unity.Netcode.NetcodeTime;
 using UnityEngine.TestTools;
 
@@ -432,7 +431,7 @@ namespace Unity.Netcode.Tests
         [Category(NetcodeTestCategories.Foundational)]
         [Category(NetcodeTestCategories.Smoke)]
         [Test(Description = "Sanity check that a simple spawn works")]
-        public void SimpleSpawnTest([Values(4, 10, 100)] int ticksToWaitForSpawn)
+        public void SimpleSpawnTest([Values(5, 10, 100)] int ticksToWaitForSpawn)
         {
             // This might look like a simple test, but it's useful to know when other things are broken whether the simple stuff works too
             using var testWorld = new NetCodeTestWorld();
@@ -1284,6 +1283,37 @@ namespace Unity.Netcode.Tests
                 testWorld.Tick();
         }
 
+        [Test, Description("When the ghost prefab loading timeout is -1 the client connects without error even when missing prefabs that are registered on the server.")]
+        public void ClientMissingGhostPrefabCausesNoErrorWithNegativeTimeout()
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(true);
+
+            var prefab = new GameObject("TestGhost");
+            prefab.AddComponent<TestNetCodeAuthoring>().Converter = new DataConverter();
+
+            NetcodeConfig.Global = ScriptableObject.CreateInstance<NetcodeConfig>();
+            NetcodeConfig.Global.GhostPrefabLoadingTimeout = -1;
+
+            // Create worlds before registering the collection so baking can be done per-world.
+            testWorld.CreateWorlds(true, 1);
+            testWorld.SetAlwaysRollbackAllPredictedGhosts(m_AlwaysRollbackAllGhosts);
+            Assert.IsTrue(testWorld.CreateGhostCollection(prefab));
+
+            // Bake the ghost prefab only into the server world.
+            testWorld.BakeGhostCollection(testWorld.ServerWorld);
+
+            // There is no need to actually spawn the ghost, it will be reported as a new ghost type in the next snapshot
+
+            testWorld.Connect();
+            testWorld.GoInGame();
+
+            for (int i = 0; i < 8; ++i)
+                testWorld.Tick();
+
+            LogAssert.NoUnexpectedReceived();
+        }
+
         [Test, Description("Verify the client will not abort the connection when it sees unknown ghost prefabs. With default GhostPrefabLoadingTimeout value.")]
         public void ClientDelayedLoadingGhostPrefab()
         {
@@ -1372,15 +1402,16 @@ namespace Unity.Netcode.Tests
                 .CreateEntityQuery(ComponentType.ReadWrite<GhostInstance>());
             Assert.AreEqual(0, ghostInstanceQuery.CalculateEntityCount());
 
-            // GhostCollection.NumLoadedPrefabs should be 0 on the client (server watches this value to see when it needs to send notifications about new prefabs)
+            // The client has received the prefab list entry (NumLoadedPrefabs counts those), but the serializer entry
+            // for it stays unprocessed until the prefab is loaded.
             var ghostCollectionQuery = testWorld.ClientWorlds[0].EntityManager.CreateEntityQuery(ComponentType.ReadOnly<GhostCollection>());
-            Assert.AreEqual(0, ghostCollectionQuery.GetSingleton<GhostCollection>().NumLoadedPrefabs);
+            Assert.AreEqual(1, ghostCollectionQuery.GetSingleton<GhostCollection>().NumLoadedPrefabs);
 
-            // Prefab processing is blocked on the client (prefab serializer buffer is empty)
             var ghostCollectionEntity = ghostCollectionQuery.GetSingletonEntity();
             var ghostPrefabSerializer = testWorld.ClientWorlds[0].EntityManager.GetBuffer<GhostCollectionPrefabSerializer>(ghostCollectionEntity);
             var ghostCollectionPrefabs = testWorld.ClientWorlds[0].EntityManager.GetBuffer<GhostCollectionPrefab>(ghostCollectionEntity);
-            Assert.AreEqual(0, ghostPrefabSerializer.Length);
+            Assert.AreEqual(1, ghostPrefabSerializer.Length);
+            Assert.IsFalse(ghostPrefabSerializer[0].IsProcessed, "the serializer entry must stay unprocessed while the prefab is missing");
             Assert.AreEqual(1, ghostCollectionPrefabs.Length);
 
             // Now unblock the client
@@ -1421,9 +1452,10 @@ namespace Unity.Netcode.Tests
             // No errors appear
             testWorld.TickMultiple(4);
 
-            // "Load" on the client and the spawned ghost should pop up now
+            // "Load" on the client and the spawned ghost should pop up now, after server receives the notification ack
+            // from the client for this ghost type
             CreateGhostPrefab(testWorld.ClientWorlds[0].EntityManager);
-            testWorld.Tick();
+            testWorld.TickMultiple(4);
 
             Assert.AreEqual(ghostInstanceQuery.CalculateEntityCount(), 1);
         }
@@ -1445,9 +1477,12 @@ namespace Unity.Netcode.Tests
             testWorld.Bootstrap(true);
 
             NetcodeConfig.Global = ScriptableObject.CreateInstance<NetcodeConfig>();
+            // To simulate the conditions in this test the server needs to have the strict ghost type loading behavior
+            // where it will always stream all ghost types, and not listen to the ghost type ack messages from the client
+            NetcodeConfig.Global.GhostPrefabLoadingTimeout = 0;
+            testWorld.CreateWorlds(true, 0);
             NetcodeConfig.Global.GhostPrefabLoadingTimeout = 60;
-
-            testWorld.CreateWorlds(true, 1);
+            testWorld.CreateWorlds(false, 1);
             testWorld.SetAlwaysRollbackAllPredictedGhosts(m_AlwaysRollbackAllGhosts);
 
             static Entity CreatePredictedGhostPrefab(EntityManager em)
@@ -1543,13 +1578,13 @@ namespace Unity.Netcode.Tests
 
             // Load SubsceneB on client
             CreateGhostPrefab(testWorld.ClientWorlds[0].EntityManager, "SubSceneGhostB");
-            testWorld.TickMultiple(4);
+            testWorld.TickMultiple(8);
 
-            // Verify neither ghost have appeared yet
+            // Only the ghost from subscene B appears as the client has acked that ghost type, it's not held back by the server
             var ghostInstanceQuery = testWorld.ClientWorlds[0].EntityManager
                 .CreateEntityQuery(ComponentType.ReadOnly<GhostInstance>());
-            Assert.AreEqual(0, ghostInstanceQuery.CalculateEntityCount(),
-                "No ghosts should be instantiated while subscene A is still missing on the client.");
+            Assert.AreEqual(1, ghostInstanceQuery.CalculateEntityCount(),
+                "Only the subscene B ghost should be instantiated while subscene A is still missing on the client.");
 
             // Load SubsceneA on client
             CreateGhostPrefab(testWorld.ClientWorlds[0].EntityManager, "SubSceneGhostA");

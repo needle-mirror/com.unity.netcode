@@ -3205,8 +3205,7 @@ namespace Unity.Netcode.GeneratorTests
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
             Assert.AreEqual(1, walker.Receiver.RPCs.Count, "RPC struct not identified.");
-            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
-            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
             Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the RPC and one for the CommandSerialiser (RPC).");
 
             // We should probably test for more things here but its a very simple generator
@@ -3236,8 +3235,7 @@ namespace Unity.Netcode.GeneratorTests
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
             Assert.AreEqual(2, walker.Receiver.RPCs.Count, "RPC struct not identified.");
-            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
-            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols,tree);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
             Assert.AreEqual(5, results.GeneratedSources.Length, "Num generated files does not match the expected number.");
         }
 
@@ -3257,8 +3255,7 @@ namespace Unity.Netcode.GeneratorTests
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" }; //todo: remove once the experimental define is removed
-            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
 
             var generatedPartial = results.GeneratedSources.FirstOrDefault(s => s.HintName.Contains("GlobalNamespaceBehaviour_generate"));
             Assert.IsNotNull(generatedPartial.SourceText, "The partial class for the GhostBehaviour was not generated.");
@@ -3289,8 +3286,7 @@ namespace Unity.Netcode.GeneratorTests
             var walker = new TestSyntaxWalker { Receiver = receiver };
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
-            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" }; //todo: remove once the experimental define is removed
-            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
 
             var generatedPartial = results.GeneratedSources.FirstOrDefault(s => s.HintName.Contains("NamespacedBehaviour_generate"));
             Assert.IsNotNull(generatedPartial.SourceText, "The partial class for the GhostBehaviour was not generated.");
@@ -3299,6 +3295,75 @@ namespace Unity.Netcode.GeneratorTests
             var syntaxErrors = CSharpSyntaxTree.ParseText(generatedText).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
             Assert.AreEqual(0, syntaxErrors.Length, $"Generated code has syntax errors: {string.Join<Diagnostic>("\n", syntaxErrors)}\n{generatedText}");
             Assert.AreEqual(0, results.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", results.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        [Test]
+        public void SourceGenerator_GhostBehaviour_GhostInput_InitializesAndRegistersInputBuffer()
+        {
+            var testData = @"
+            using Unity.Netcode;
+
+            namespace My.Game
+            {
+                public struct MyInput : IInputComponentData
+                {
+                    public int Value;
+                }
+                public partial class InputBehaviour : GhostBehaviour
+                {
+                    GhostInput<MyInput> m_Input;
+                }
+            }
+            ";
+
+            var receiver = GeneratorTestHelpers.CreateSyntaxReceiver();
+            var walker = new TestSyntaxWalker { Receiver = receiver };
+            var tree = CSharpSyntaxTree.ParseText(testData);
+            tree.GetCompilationUnitRoot().Accept(walker);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
+
+            var generatedPartial = results.GeneratedSources.FirstOrDefault(s => s.HintName.Contains("InputBehaviour_generate"));
+            Assert.IsNotNull(generatedPartial.SourceText, "The partial class for the GhostBehaviour was not generated.");
+            var generatedText = generatedPartial.SourceText.ToString();
+            Assert.That(generatedText, Does.Contain("InitializeGhostInput(ref m_Input, withInitialValue);"));
+            Assert.That(generatedText, Does.Contain("TearDownGhostInput(ref m_Input);"));
+            Assert.That(generatedText, Does.Contain("yield return ComponentType.ReadWrite<global::My.Game.MyInput>();"));
+            Assert.That(generatedText, Does.Contain("yield return ComponentType.ReadWrite<InputBufferData<global::My.Game.MyInput>>();"));
+            var syntaxErrors = CSharpSyntaxTree.ParseText(generatedText).GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error).ToArray();
+            Assert.AreEqual(0, syntaxErrors.Length, $"Generated code has syntax errors: {string.Join<Diagnostic>("\n", syntaxErrors)}\n{generatedText}");
+            Assert.AreEqual(0, results.Diagnostics.Count(d => d.Severity == DiagnosticSeverity.Error), string.Join("\n", results.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error)));
+        }
+
+        [Test]
+        public void SourceGenerator_GhostBehaviour_ErrorOnGeneratedComponent_ReportsOriginalMessage()
+        {
+            var testData = @"
+            using Unity.Netcode;
+
+            public partial class InvalidFieldBehaviour : GhostBehaviour
+            {
+                GhostField<string> m_Name = new(""name"");
+            }
+
+            public partial class ValidFieldBehaviour : GhostBehaviour
+            {
+                GhostField<int> m_Health = new(10);
+            }
+            ";
+
+            LogAssert.Expect(LogType.Error, new Regex(".*InvalidFieldBehaviour_m_Name_Gen\\.m_Value.*Types must have either valid \\[GhostField\\] attributes, or a \\[GhostEnabledBit\\].*"));
+
+            var tree = CSharpSyntaxTree.ParseText(testData);
+            var preprocessorSymbols = new[] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" }; //todo: remove once the experimental define is removed
+            var compilation = GeneratorTestHelpers.CreateCompilationWithPreProcessorSymbols(preprocessorSymbols, tree);
+            var results = GeneratorTestHelpers.CreateGeneratorDriver().RunGenerators(compilation).GetRunResult().Results[0];
+
+            var allDiagnostics = string.Join("\n", results.Diagnostics);
+            Assert.IsNull(results.Exception, allDiagnostics);
+            // Unity's compiler rejects diagnostics located in a syntax tree outside the compilation and replaces the message with that rejection
+            Assert.IsTrue(results.Diagnostics.All(d => !d.Location.IsInSource || compilation.ContainsSyntaxTree(d.Location.SourceTree)), allDiagnostics);
+            Assert.IsTrue(results.Diagnostics.Any(d => d.Severity == DiagnosticSeverity.Error && d.GetMessage().Contains("InvalidFieldBehaviour_m_Name_Gen")), allDiagnostics);
+            Assert.IsTrue(results.GeneratedSources.Any(s => s.HintName.Contains("ValidFieldBehaviour_m_Health_Gen")), "Code generation was aborted for the rest of the assembly.");
         }
 
         [Test]
@@ -3320,8 +3385,7 @@ namespace Unity.Netcode.GeneratorTests
             var tree = CSharpSyntaxTree.ParseText(testData);
             tree.GetCompilationUnitRoot().Accept(walker);
             Assert.AreEqual(1, walker.Receiver.RPCs.Count, "RPC struct not identified.");
-            var preprocessorSymbols = new [] { "NETCODE_GAMEOBJECT_BRIDGE_EXPERIMENTAL" };
-            var results = GeneratorTestHelpers.RunGeneratorsWithPreprocessorSymbols(preprocessorSymbols, tree);
+            var results = GeneratorTestHelpers.RunGenerators(tree);
             Assert.AreEqual(3, results.GeneratedSources.Length, "Num generated files does not match, we should generate two files one for the RPC and one for the CommandSerialiser (RPC).");
         }
 

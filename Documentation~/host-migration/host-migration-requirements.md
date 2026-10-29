@@ -15,16 +15,16 @@ Before you can use host migration in a project, you need the following:
 
 ## Unity project setup
 
-You can start a new Unity project, or use the [Asteroids sample](host-migration-sample.md) to quickly get started testing host migration in Netcode for Entities. When you create a new project, connect the project to Unity Cloud by selecting the **Connect to Unity Cloud** checkbox.
+You can start a new Unity project, or use the [Asteroids sample](host-migration-sample.md) to quickly get started testing host migration in Unity Netcode. When you create a new project, connect the project to Unity Cloud by selecting the **Connect to Unity Cloud** checkbox.
 
 ## Packages
 
-- Netcode for Entities (com.unity.netcode): 1.5.0-exp.100 or newer
+- Unity Netcode (com.unity.netcode): 1.5.0-exp.100 or newer
 - Multiplayer Services SDK (com.unity.services.multiplayer): 1.2.0-exp.2 or newer
 
 ## Disable auto connect
 
-Host migration requires your project to manage connections itself, so you must disable auto connect. Netcode for Entities enables auto connect by default, with `ClientServerBootstrap.AutoConnectPort` set to `7979`.
+Host migration requires your project to manage connections itself, so you must disable auto connect. Unity Netcode enables auto connect by default, with `ClientServerBootstrap.AutoConnectPort` set to `7979`.
 
 With auto connect enabled, each instance commits to a fixed role and endpoint when it creates its network driver. Depending on the play type, it listens on the auto connect port, connects to `ClientServerBootstrap.DefaultConnectAddress`, or does both. Host migration has to make that choice later instead. The Lobby service elects the host at runtime, and there's no Relay allocation until a player creates or joins a session.
 

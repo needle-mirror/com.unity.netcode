@@ -2,7 +2,7 @@
 
 Configure the `NetworkDriverStore` so that players can connect through Unity Relay when using a client-hosted setup.
 
-When you use a [client-hosted](client-hosted.md) architecture with no dedicated server deployment, players can't connect to the host directly, so they connect through a relay server instead. Unity Relay provides this connection, but the default Netcode for Entities driver setup isn't configured to use it out of the box. To enable Relay, configure the `NetworkDriverStore` yourself.
+When you use a [client-hosted](client-hosted.md) architecture with no dedicated server deployment, players can't connect to the host directly, so they connect through a relay server instead. Unity Relay provides this connection, but the default Unity Netcode driver setup isn't configured to use it out of the box. To enable Relay, configure the `NetworkDriverStore` yourself.
 
 You can configure the `NetworkDriverStore` either before or after the client and server worlds are created. It's recommended that you establish your service connections and perform any service-related operations that don't require a live connection before creating the client and server worlds, because it makes your workflows more contextual and leaves less world creation and disposal to undo if an error occurs. This isn't a strict requirement: you can create and dispose of client and server worlds at any time.
 
@@ -51,7 +51,7 @@ After you reset the driver store, the world uses the Relay drivers for subsequen
 
 ## Additional resources
 
-- [Netcode for Entities multi-driver architecture](networking-network-drivers.md)
+- [Unity Netcode multi-driver architecture](networking-network-drivers.md)
 - [Client-hosted](client-hosted.md)
 - [Relay documentation](https://docs.unity.com/ugs/en-us/manual/relay/manual/introduction)
 - [Relay sample](https://github.com/Unity-Technologies/EntityComponentSystemSamples/tree/master/NetcodeSamples/Assets/Samples/HelloNetcode/1_Basics/01b_RelaySupport)

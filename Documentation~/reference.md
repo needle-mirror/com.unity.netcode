@@ -1,6 +1,6 @@
 # Reference
 
-Refer to the information in this section for more details about Netcode for Entities.
+Refer to the information in this section for more details about Unity Netcode.
 
 | **Topic**                       | **Description**                  |
 | :------------------------------ | :------------------------------- |
