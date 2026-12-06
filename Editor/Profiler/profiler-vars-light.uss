@@ -7,4 +7,5 @@
     --arrow-back-icon: url("../../EditorIcons/Profiler/OneFrameBack.png");
     --client-icon: url("../../EditorIcons/Profiler/PCMacLinux.png");
     --server-icon: url("../../EditorIcons/Profiler/BuildSettings.DedicatedServer.png");
+    --host-icon: url("../../EditorIcons/Profiler/ServerClient.png");
 }

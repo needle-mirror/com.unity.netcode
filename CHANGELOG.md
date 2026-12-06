@@ -2,6 +2,29 @@
 uid: changelog
 ---
 
+## [1.14.4] - 2026-12-06
+
+### Added
+
+* Netcode Profiler support for the experimental single-world host mode (`NETCODE_EXPERIMENTAL_SINGLE_WORLD_HOST`).
+* Empty Netcode Profiler tabs now show a message that explains why there's no data, for example in host mode, server-only mode, or when no data was recorded.
+
+### Changed
+
+* Ghost stats are now only collected while a Netcode for Entities Profiler module is active, instead of whenever the Profiler is enabled.
+* The Server World and Client World Profiler module counters moved from the `Network` Profiler category to the new `Netcode for Entities (Server)` and `Netcode for Entities (Client)` categories. If you read these counters with a custom `ProfilerRecorder`, update the category it uses.
+
+### Fixed
+
+* Predicted ghosts that changed archetype multiple times, often moving back to their original archetype, no longer mispredict, particularly on partial ticks.
+* Selecting a tick in the Netcode Profiler no longer sometimes selects the wrong frame.
+* The Netcode Profiler **Prediction & Interpolation** tab now shows the correct client prediction tick.
+* The Netcode Profiler **Ghost Instances** and **Snapshot Size** counters no longer briefly double on the client when more than one snapshot arrives within a single client tick.
+* Reduced the CPU cost of ghost stats collection while the Profiler is enabled. The cost used to grow with the number of ghost types and CPU cores.
+* Added missing spaces to the obsolete messages for `PredictedFixedStepSimulationSystemGroup.TimeStep` and `GhostComponentSerializerCollectionData.TryGetBufferForInputComponent`.
+
+
+
 ## [1.14.3] - 2026-09-13
 
 ### Fixed

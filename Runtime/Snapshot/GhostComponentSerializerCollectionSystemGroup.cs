@@ -370,7 +370,7 @@ namespace Unity.NetCode
         /// <param name="inputType">Component type</param>
         /// <param name="bufferType">Buffer type</param>
         /// <returns>True if the component has an assosiated buffer to use, false if it does not.</returns>
-        [Obsolete("TryGetBufferForInputComponent has been deprecated. In order to find the buffer associated with an IInputComponentData please just use" +
+        [Obsolete("TryGetBufferForInputComponent has been deprecated. In order to find the buffer associated with an IInputComponentData please just use " +
                   "IInputBuffer<T> where T is the IInputComponentData type you are looking for.", false)]
         public bool TryGetBufferForInputComponent(ComponentType inputType, out ComponentType bufferType)
         {

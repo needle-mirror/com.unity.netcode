@@ -907,6 +907,7 @@ namespace Unity.NetCode
                                         break;
 #if UNITY_EDITOR || NETCODE_DEBUG
                                     ref var netStatsSnapshots = ref SnapshotStatsWriters.AsSpan()[m_ThreadIndex];
+                                    netStatsSnapshots.IsDirty = true;
                                     netStatsSnapshots.SnapshotTotalSizeInBits = (uint)(reader.Length) * 8;
 #endif
                                     uint remoteTime = reader.ReadUInt();

@@ -1,6 +1,5 @@
 using Unity.Profiling.Editor;
 using System;
-using Unity.Profiling;
 using UnityEngine;
 
 namespace Unity.NetCode.Editor
@@ -15,8 +14,8 @@ namespace Unity.NetCode.Editor
         public ServerWorldProfiler()
             : base(new[]
             {
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostSnapshotsCounterNameServer, ProfilerCategory.Network),
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostInstancesCounterNameServer, ProfilerCategory.Network)
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostSnapshotsCounterNameServer, ProfilerMetricsConstants.ServerCategory),
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostInstancesCounterNameServer, ProfilerMetricsConstants.ServerCategory)
             }, ProfilerModuleChartType.Line) { } // TODO: Make it a bar chart once it's available
 
         public override ProfilerModuleViewController CreateDetailsViewController()

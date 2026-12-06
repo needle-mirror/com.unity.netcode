@@ -370,7 +370,7 @@ namespace Unity.NetCode
                             var predictionStartTick = lastPredictedTick;
                             // Try to restore from backup if last tick was a partial tick
                             if (predictionStateBackupTick.IsValid && TryGetChunkBackupState(chunk, ent, typeData.RollbackPredictionOnStructuralChanges,
-                                    chunkEntities[ent], out var backupState, out var indexInBackup))
+                                    chunkEntities[ent], allowMovedChunkFallback: false, out var backupState, out var indexInBackup, out _))
                             {
                                 predictionStartTick = predictionStateBackupTick;
                                 restoreFromHistoryBackup.Add(new BackupRange
@@ -796,16 +796,17 @@ namespace Unity.NetCode
                     shouldRollbackToSnapshot = true;
                 }
 
-                // [Case C] We want to continue prediction from where we left off, but the last predicted tick was partial,
-                // we need to UNDO that partial write by restoring from the 'prediction history backup'.
-                // NOTE: Partial ticks are common on PC (where render rates are variable),
-                // but mobile & consoles will typically be locked to the SimulationTickRate, so partial ticks should be
-                // basically so rare that they are never encountered.
+                // [Case C] Continue from where we left off, undoing the partial write via the prediction history backup.
+                // Established ghosts (ghostId != 0) also restore when a structural change moved them to another chunk -
+                // but only if that backup still matches their current replicated layout; otherwise (and for predicted
+                // spawns, ghostId == 0) we re-predict from the snapshot, honoring RollbackPredictionOnStructuralChanges.
+                // NOTE: partial ticks are common on PC (variable render rate) but rare on locked-rate mobile/console.
                 if (!shouldRollbackToSnapshot && lastPredictedTickWasPartial)
                 {
-                    if (predictionStateBackupTick.IsValid && TryGetChunkBackupState(chunk, entityIndexInChunk,
-                            typeData.RollbackPredictionOnStructuralChanges, entity,
-                            out var backupState, out var indexInBackup))
+                    if (predictionStateBackupTick.IsValid
+                        && TryGetChunkBackupState(chunk, entityIndexInChunk, typeData.RollbackPredictionOnStructuralChanges, entity,
+                            allowMovedChunkFallback: ghostId != 0, out var backupState, out var indexInBackup, out var viaMovedChunkFallback)
+                        && (!viaMovedChunkFallback || BackupIsValidForCurrentLayout(backupState, entityIndexInChunk, indexInBackup, chunk, typeData)))
                     {
                         Assert.IsTrue(!BackupIsStale(appliedTick, predictionStateBackupTick),
                             "Case C is about to restore a prediction-history backup older than the applied snapshot; the [Case C guard] should have rolled it back to the snapshot instead.");
@@ -931,11 +932,12 @@ namespace Unity.NetCode
             }
 
             private bool TryGetChunkBackupState(in ArchetypeChunk chunk, byte indexInChunk, int rollbackOnStructuralChanges,
-                Entity entity, out IntPtr backupState, out byte remappedIndex)
+                Entity entity, bool allowMovedChunkFallback, out IntPtr backupState, out byte remappedIndex, out bool viaMovedChunkFallback)
             {
                 using var _ = k_TryGetChunkBackupState.Auto();
                 backupState = IntPtr.Zero;
                 remappedIndex = byte.MaxValue;
+                viaMovedChunkFallback = false;
                 //First check if the entity is present in the last backup. if not not there is nothing we can do.
                 if (!predictionBackupEntityState.TryGetValue(entity, out var lastState))
                     return false;
@@ -946,10 +948,23 @@ namespace Unity.NetCode
                 //chunk and index
                 if (rollbackOnStructuralChanges == 1)
                 {
-                    if (!predictionStateBackup.TryGetValue(chunk, out backupState))
+                    if (predictionStateBackup.TryGetValue(chunk, out var currentChunkState))
+                    {
+                        var currentIndex = indexInChunk;
+                        if (PredictionBackupState.MatchOrFindEntity(currentChunkState, ref currentIndex, entity))
+                        {
+                            backupState = currentChunkState;
+                            remappedIndex = currentIndex;
+                            return true;
+                        }
+                    }
+                    //Not in its current chunk; only chase the backup-time chunk when the caller opted in.
+                    if (!allowMovedChunkFallback)
                         return false;
-                    remappedIndex = indexInChunk;
-                    return PredictionBackupState.MatchOrFindEntity(backupState, ref remappedIndex, entity);
+                    //A structural change moved it to another chunk; its state still lives in the chunk it occupied at
+                    //backup time, found below via lastState.lastChunk (shared with the KeepHistory branch). The
+                    //caller must confirm that backup still matches the entity's current layout before trusting it.
+                    viaMovedChunkFallback = true;
                 }
                 //if the last backup chunk we used is the same (we need only the pointer check for sake of retrieving it)
                 if (!predictionStateBackup.TryGetValue(lastState.lastChunk, out backupState))
@@ -959,6 +974,65 @@ namespace Unity.NetCode
                 //we can find the entry in backup using the original information for the entity we stored at backup time,
                 //and we remap the index accordingly to access the backup information
                 return PredictionBackupState.MatchOrFindEntity(backupState, ref remappedIndex, entity);
+            }
+
+            /// <summary>
+            /// After a moved-chunk fallback, confirms the backup still matches the entity's current replicated layout. A
+            /// structural change can leave a component present now that was absent (its slot MemClear'd, change-version 0)
+            /// when the backup was captured; restoring that would write stale/zero data, so the caller rolls back to the
+            /// snapshot instead. Covers the root entity and its replicated children, and both replicated data and
+            /// enable-bit-only components (all of which are restored from the backup).
+            /// </summary>
+            private bool BackupIsValidForCurrentLayout(IntPtr backupState, byte entityIndexInChunk, byte indexInBackup,
+                in ArchetypeChunk chunk, in GhostCollectionPrefabSerializer typeData)
+            {
+                var ghostChunkComponentTypesPtr = DynamicTypeList.GetData();
+                var ghostChunkComponentTypesLength = DynamicTypeList.Length;
+                var chunkVersions = PredictionBackupState.GetChunkVersion(backupState);
+                int baseOffset = typeData.FirstComponent;
+                int numBaseComponents = typeData.NumComponents - typeData.NumChildComponents;
+                const GhostSendType requiredSendMask = GhostSendType.OnlyPredictedClients;
+                //Root components store one change-version entry each (see the capture in GhostPredictionHistorySystem).
+                for (int comp = 0; comp < numBaseComponents; ++comp)
+                {
+                    if ((GhostComponentIndex[baseOffset + comp].SendMask & requiredSendMask) == 0)
+                        continue;
+                    ref readonly var ghostSerializer = ref GhostComponentCollection.ElementAtRO(GhostComponentIndex[baseOffset + comp].SerializerIndex);
+                    //A component with neither ghost fields nor a replicated enabled bit restores nothing, so a layout change on it is harmless.
+                    if (!ghostSerializer.HasGhostFields && ghostSerializer.SerializesEnabledBit == 0)
+                        continue;
+                    int compIdx = GhostComponentIndex[baseOffset + comp].ComponentIndex;
+                    if (compIdx >= ghostChunkComponentTypesLength)
+                        continue;
+                    //Present now but zeroed at capture => the component was added/re-added since the backup: stale data.
+                    if (chunkVersions[comp] == 0 && chunk.Has(ref ghostChunkComponentTypesPtr[compIdx]))
+                        return false;
+                }
+                if (typeData.NumChildComponents == 0)
+                    return true;
+                //Child components store a per-entity change-version sub-array (stride = backup entity capacity) after the
+                //root ones, walked exactly as capture/restore do so indexInBackup lands on this entity's slot.
+                var linkedEntityGroup = chunk.GetBufferAccessor(ref linkedEntityGroupType)[entityIndexInChunk];
+                var childVersions = chunkVersions + numBaseComponents;
+                var entityCapacity = PredictionBackupState.GetEntityCapacity(backupState);
+                for (int comp = numBaseComponents; comp < typeData.NumComponents; ++comp)
+                {
+                    if ((GhostComponentIndex[baseOffset + comp].SendMask & requiredSendMask) == 0)
+                        continue;
+                    ref readonly var ghostSerializer = ref GhostComponentCollection.ElementAtRO(GhostComponentIndex[baseOffset + comp].SerializerIndex);
+                    if (!ghostSerializer.HasGhostFields && ghostSerializer.SerializesEnabledBit == 0)
+                        continue;
+                    int compIdx = GhostComponentIndex[baseOffset + comp].ComponentIndex;
+                    if (compIdx < ghostChunkComponentTypesLength && childVersions[indexInBackup] == 0)
+                    {
+                        var childEntity = linkedEntityGroup[GhostComponentIndex[baseOffset + comp].EntityIndex].Value;
+                        //Present now but zeroed at capture => the child component was added/re-added since the backup: stale data.
+                        if (childEntityLookup.TryGetValue(childEntity, out var childChunk) && childChunk.Chunk.Has(ref ghostChunkComponentTypesPtr[compIdx]))
+                            return false;
+                    }
+                    childVersions = PredictionBackupState.GetNextChildChunkVersion(childVersions, entityCapacity);
+                }
+                return true;
             }
 
             private static void CopyRODataIntoTempChangeBuffer(int requiredCompDataLength, ref byte* tempChangeBuffer, ref int tempChangeBufferSize, ref NativeArray<byte> tempChangeBufferLarge, byte* roCompData)

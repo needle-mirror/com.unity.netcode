@@ -240,13 +240,18 @@ namespace Unity.NetCode.Tests
             TickNoAwait(dt, skipSanityCheck: skipSanityCheck);
         }
 
-        public void TickClientWorld(float dt)
+        public void TickClientWorld(float dt, bool clientOnly)
         {
             m_TestWorld.ApplyDTClient(dt);
 
+            bool CanTick(World world)
+            {
+                return clientOnly ? !world.IsServer() : world.IsClient();
+            }
+
             foreach (var world in m_WorldsToUpdate)
             {
-                if(!world.IsClient())
+                if(!CanTick(world))
                     continue;
                 var marker = k_TickClientInitializationSystem;
                 UpdateWorldSystemGroup(world, ref marker, typeof(InitializationSystemGroup));
@@ -254,7 +259,7 @@ namespace Unity.NetCode.Tests
             FlushLogs();
             foreach (var world in m_WorldsToUpdate)
             {
-                if(!world.IsClient())
+                if(!CanTick(world))
                     continue;
                 var marker = k_TickClientInitializationSystem;
                 //UpdateWorldSystemGroup(world, ref marker, typeof(EarlyUpdateSystemGroup));
@@ -262,7 +267,7 @@ namespace Unity.NetCode.Tests
             FlushLogs();
             foreach (var world in m_WorldsToUpdate)
             {
-                if(!world.IsClient())
+                if(!CanTick(world))
                     continue;
                 var marker = k_TickClientSimulationSystem;
                 UpdateWorldSystemGroup(world, ref marker, typeof(SimulationSystemGroup));
@@ -270,7 +275,7 @@ namespace Unity.NetCode.Tests
             FlushLogs();
             foreach (var world in m_WorldsToUpdate)
             {
-                if(!world.IsClient())
+                if(!CanTick(world))
                     continue;
                 var profilerMarker = k_TickClientPresentationSystem;
                 //UpdateWorldSystemGroup(world, ref profilerMarker, typeof(PreLateUpdateSystemGroup));
@@ -278,7 +283,7 @@ namespace Unity.NetCode.Tests
             FlushLogs();
             foreach (var world in m_WorldsToUpdate)
             {
-                if(!world.IsClient())
+                if(!CanTick(world))
                     continue;
                 var profilerMarker = k_TickClientPresentationSystem;
                 UpdateWorldSystemGroup(world, ref profilerMarker, typeof(PresentationSystemGroup));

@@ -147,7 +147,7 @@ namespace Unity.NetCode.Tests
                                                   // actual WaitForEndOfFrame awaitable
         }
 
-        public void TickClientWorld(float dt)
+        public void TickClientWorld(float dt, bool clientOnly)
         {
             throw new NotImplementedException();
         }

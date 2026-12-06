@@ -303,6 +303,11 @@ namespace Unity.NetCode.Tests
         }
     }
 
+    /// <summary>Non-ghost marker added/removed client-side to force a structural chunk move without changing the ghost's replicated layout.</summary>
+    internal struct ChunkMoveTag : IComponentData
+    {
+    }
+
     internal partial class PredictionTests
     {
         [Category(NetcodeTestCategories.Foundational)]
@@ -1001,6 +1006,68 @@ namespace Unity.NetCode.Tests
                 Assert.AreNotEqual(lastBackupTick, testWorld.GetSingleton<GhostSnapshotLastBackupTick>(testWorld.ClientWorlds[0]).Value);
                 CheckPredictionPartialStepAndStartTick(entities, testWorld, currentPartialTick, lastBackupTick, expectIsPartialTick:false);
                 CheckValues(entities, testWorld, dataValues);
+            }
+        }
+
+        [Test]
+        [DisableSingleWorldHostTest]
+        [Description("Regression for UUM-131597: a predicted ghost that changes chunk on a partial tick (with the default RollbackPredictionOnStructuralChanges) must still restore from the prediction-history backup in the chunk it occupied at backup time, instead of failing the lookup and rolling all the way back to an old snapshot.")]
+        public void HistoryBackup_RestoresGhostThatChangedChunkOnPartialTick()
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(true);
+
+            var ghostGameObject = new GameObject();
+            ghostGameObject.AddComponent<TestNetCodeAuthoring>().Converter = new StructuralChangesConverter();
+            var ghostConfig = ghostGameObject.AddComponent<GhostAuthoringComponent>();
+            ghostConfig.DefaultGhostMode = GhostMode.Predicted;
+            // Static so the ghost goes silent: with no fresh snapshot to roll back to, the partial-tick continuation
+            // must go through the prediction-history backup (the path this bug lives in).
+            ghostConfig.OptimizationMode = GhostOptimizationMode.Static;
+            ghostConfig.MaxSendRate = 10; // Don't let a dynamic-send ghost keep rolling back to the snapshot.
+
+            Assert.IsTrue(testWorld.CreateGhostCollection(ghostGameObject));
+            testWorld.CreateWorlds(true, 1);
+
+            const int ghostCount = 8;
+            for (int i = 0; i < ghostCount; ++i)
+                testWorld.SpawnOnServer(ghostGameObject);
+
+            testWorld.Connect();
+            testWorld.GoInGame();
+            for (int i = 0; i < 16; ++i)
+                testWorld.Tick();
+
+            // Land exactly on a full tick so the following ticks are partial.
+            var time = testWorld.GetNetworkTime(testWorld.ClientWorlds[0]);
+            testWorld.TickClientWorld((1 - time.ServerTickFraction) / 60f);
+            Assert.IsFalse(testWorld.GetNetworkTime(testWorld.ClientWorlds[0]).IsPartialTick);
+
+            var lastBackupTick = testWorld.GetSingleton<GhostSnapshotLastBackupTick>(testWorld.ClientWorlds[0]).Value;
+            Assert.IsTrue(lastBackupTick.IsValid);
+
+            var clientEm = testWorld.ClientWorlds[0].EntityManager;
+            var entities = clientEm.CreateEntityQuery(ComponentType.ReadOnly<GhostInstance>()).ToEntityArray(Allocator.Temp);
+            Assert.AreEqual(ghostCount, entities.Length);
+
+            // First partial only arms lastPredictedTickWasPartial (its previous tick was full, so no restore yet).
+            const float partialDT = 1f / (60f * 4f); // Three partials fit within one full tick.
+            testWorld.TickClientWorld(partialDT);
+
+            // Move half the ghosts to a new, un-backed chunk via a non-replicated tag; their replicated layout is unchanged.
+            for (int i = 0; i < entities.Length; i += 2)
+                clientEm.AddComponent<ChunkMoveTag>(entities[i]);
+
+            testWorld.TickClientWorld(partialDT); // The restore fires here.
+            Assert.AreEqual(lastBackupTick, testWorld.GetSingleton<GhostSnapshotLastBackupTick>(testWorld.ClientWorlds[0]).Value);
+
+            // Every ghost - moved or not - must restore from the backup tick. Before the fix, moved ghosts failed the
+            // lookup on their new chunk and rolled back to a much older snapshot.
+            for (int i = 0; i < entities.Length; i++)
+            {
+                var startTick = clientEm.GetComponentData<PredictedGhost>(entities[i]).PredictionStartTick;
+                Assert.AreEqual(lastBackupTick, startTick,
+                    $"Ghost {i} (moved:{i % 2 == 0}) re-predicted from {startTick} instead of the backup tick {lastBackupTick}.");
             }
         }
 

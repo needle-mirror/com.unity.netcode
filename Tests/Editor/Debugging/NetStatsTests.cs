@@ -301,6 +301,59 @@ namespace Unity.NetCode.Tests
             }
         }
 
+        [Test, Description("A snapshot received while the client tick doesn't advance must not be counted again in the per frame stats")]
+        public void NetStats_FrameStats_OnlyContainTheLatestSnapshot()
+        {
+            using var testWorld = new NetCodeTestWorld();
+            testWorld.Bootstrap(true);
+            testWorld.CreateGhostCollection();
+            testWorld.CreateWorlds(true, 1);
+            testWorld.TryCreateGhostMetricsSingleton(testWorld.ServerWorld);
+            testWorld.TryCreateGhostMetricsSingleton(testWorld.ClientWorlds[0]);
+            var serverPrefab = DebuggingTestUtils.CreateEntityPrefab(testWorld.ServerWorld);
+            DebuggingTestUtils.CreateEntityPrefab(testWorld.ClientWorlds[0]);
+
+            testWorld.Connect();
+            testWorld.GoInGame();
+            var serverEntity = testWorld.ServerWorld.EntityManager.Instantiate(serverPrefab);
+            for (int i = 0; i < 32; i++)
+                testWorld.Tick();
+
+            var clientWorld = testWorld.ClientWorlds[0];
+            var value = 0;
+            void SendSnapshot()
+            {
+                testWorld.ServerWorld.EntityManager.SetComponentData(serverEntity, new GhostGenTestTypes.GhostGenBigStruct { field000 = ++value });
+                testWorld.TickServerWorld();
+            }
+
+            // The client collects stats per tick and merges new snapshots one frame after receiving them.
+            const float clientFrameDt = 0.001f;
+            SendSnapshot();
+            testWorld.TickClientWorld(clientFrameDt);
+            SendSnapshot();
+            testWorld.TickClientWorld(clientFrameDt);
+            var clientTick = testWorld.GetSingleton<NetworkTime>(clientWorld).ServerTick;
+            var previousTickStats = testWorld.GetSingleton<GhostStatsSnapshotSingleton>(clientWorld).GetAsyncStatsReader();
+            var previousSnapshotCount = previousTickStats.SnapshotCount;
+            var previousEntityCount = previousTickStats.PerGhostTypeStatsListRO[0].EntityCount;
+            testWorld.TickClientWorld(clientFrameDt);
+            Assert.AreEqual(clientTick, testWorld.GetSingleton<NetworkTime>(clientWorld).ServerTick, "sanity check failed, both snapshots must be merged in the same client tick");
+
+            var stats = testWorld.GetSingleton<GhostStatsSnapshotSingleton>(clientWorld);
+            var tickStats = stats.GetAsyncStatsReader();
+            var frameStats = stats.GetFrameStatsReader();
+            Assert.GreaterOrEqual(previousSnapshotCount, 1, "sanity check failed, the first snapshot must already be in the tick stats");
+            Assert.AreEqual(previousSnapshotCount + 1, tickStats.SnapshotCount, "tick stats accumulate every snapshot of the tick");
+            Assert.AreEqual(previousEntityCount + 1, tickStats.PerGhostTypeStatsListRO[0].EntityCount);
+            Assert.AreEqual(1, frameStats.SnapshotCount, "frame stats only contain the snapshot merged this frame");
+            Assert.AreEqual(1, frameStats.PerGhostTypeStatsListRO[0].EntityCount);
+            Assert.AreEqual(tickStats.Tick, frameStats.Tick);
+
+            testWorld.TickClientWorld(clientFrameDt);
+            Assert.IsFalse(testWorld.GetSingleton<GhostStatsSnapshotSingleton>(clientWorld).GetFrameStatsReader().Tick.IsValid, "a frame without a new snapshot has no frame stats");
+        }
+
         [Test]
         public void NetStats_PartialSnapshotStats_AreValid([Values(1, 2)] int clientCount)
         {

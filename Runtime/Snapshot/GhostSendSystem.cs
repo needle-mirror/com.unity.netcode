@@ -1046,6 +1046,7 @@ namespace Unity.NetCode
                                 {
 #if UNITY_EDITOR || NETCODE_DEBUG
                                     ref var netStatsSnapshots = ref NetStatsSnapshotPerThread.AsSpan()[ThreadIndex];
+                                    netStatsSnapshots.IsDirty = true;
                                     netStatsSnapshots.SnapshotTotalSizeInBits += (uint)dataStream.LengthInBits;
                                     netStatsSnapshots.SnapshotCount += 1;
 #endif
@@ -1235,6 +1236,7 @@ namespace Unity.NetCode
 #if UNITY_EDITOR || NETCODE_DEBUG
 
                 ref var netStatsSnapshots = ref NetStatsSnapshotPerThread.AsSpan()[ThreadIndex];
+                netStatsSnapshots.IsDirty = true;
                 netStatsSnapshots.DespawnCount += despawnLen;
                 netStatsSnapshots.DestroySizeInBits += (uint) (dataStream.LengthInBits - startPos);
                 startPos = dataStream.LengthInBits;

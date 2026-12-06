@@ -9,6 +9,7 @@
         "Unity.NetCode",
         "Unity.NetCode.Editor",
         "Unity.NetCode.Profiler.Editor",
+        "Unity.Profiling.Core",
         "Unity.NetCode.TestsUtils.Runtime.Tests",
         "Unity.NetCode.Authoring.Hybrid",
         "Unity.Entities",

@@ -1,7 +1,7 @@
 {
   "name": "com.unity.netcode",
   "displayName": "Netcode for Entities",
-  "version": "1.14.3",
+  "version": "1.14.4",
   "unity": "2022.3",
   "unityRelease": "20f1",
   "description": "Unity's Data Oriented Technology Stack (DOTS) multiplayer netcode layer - a high level netcode system built on entities. This package provides a foundation for creating networked multiplayer applications within DOTS.",
@@ -11,15 +11,15 @@
     "com.unity.modules.animation": "1.0.0"
   },
   "_upm": {
-    "changelog": "### Fixed\n\n* Fixed dragging the `Importance` field below its minimum of 1 (or `Max Send Rate` below 0) in the Ghost Authoring inspector triggering a re-bake pop-up even though the clamped value did not actually change.\n* Corrected display of buttons in Ghost Authoring inspector\n* Issue with a ghost prefab having multiple ghost prefab entity instances, like when it's baked into multiple loaded subscenes. When loading, unloading and reloading the subscenes the ghost collection prefab would point to a previously unloaded/deleted entity prefab. This now properly gets updated to an instance created from the reloaded subscenes."
+    "changelog": "### Added\n\n* Netcode Profiler support for the experimental single-world host mode (`NETCODE_EXPERIMENTAL_SINGLE_WORLD_HOST`).\n* Empty Netcode Profiler tabs now show a message that explains why there's no data, for example in host mode, server-only mode, or when no data was recorded.\n\n### Changed\n\n* Ghost stats are now only collected while a Netcode for Entities Profiler module is active, instead of whenever the Profiler is enabled.\n* The Server World and Client World Profiler module counters moved from the `Network` Profiler category to the new `Netcode for Entities (Server)` and `Netcode for Entities (Client)` categories. If you read these counters with a custom `ProfilerRecorder`, update the category it uses.\n\n### Fixed\n\n* Predicted ghosts that changed archetype multiple times, often moving back to their original archetype, no longer mispredict, particularly on partial ticks.\n* Selecting a tick in the Netcode Profiler no longer sometimes selects the wrong frame.\n* The Netcode Profiler **Prediction & Interpolation** tab now shows the correct client prediction tick.\n* The Netcode Profiler **Ghost Instances** and **Snapshot Size** counters no longer briefly double on the client when more than one snapshot arrives within a single client tick.\n* Reduced the CPU cost of ghost stats collection while the Profiler is enabled. The cost used to grow with the number of ghost types and CPU cores.\n* Added missing spaces to the obsolete messages for `PredictedFixedStepSimulationSystemGroup.TimeStep` and `GhostComponentSerializerCollectionData.TryGetBufferForInputComponent`."
   },
   "upmCi": {
-    "footprint": "ebc256135e5cb4e6a15e54cf63089339e57f3e46"
+    "footprint": "e50df91de728770754d037a902291db6a7b65dd6"
   },
   "documentationUrl": "https://docs.unity3d.com/Packages/com.unity.netcode@1.14/manual/index.html",
   "repository": {
     "url": "https://github.cds.internal.unity3d.com/unity/dots.git",
     "type": "git",
-    "revision": "36d04ca921cb69f735382b911234b65836e64c05"
+    "revision": "44591a48838cc33b176932847604dfd83d898d1d"
   }
 }

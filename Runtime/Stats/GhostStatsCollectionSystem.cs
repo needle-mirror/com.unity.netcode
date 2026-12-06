@@ -166,6 +166,7 @@ namespace Unity.NetCode
         internal uint PacketsCount;
         internal uint SnapshotCount; // number of snapshots sent or received
         internal uint SnapshotTotalSizeInBits; // includes headers
+        internal bool IsDirty;
         public bool Initialized;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
         internal AtomicSafetyHandle m_Safety;
@@ -200,6 +201,7 @@ namespace Unity.NetCode
             PacketsCount = 0;
             SnapshotCount = 0;
             SnapshotTotalSizeInBits = 0;
+            IsDirty = false;
             m_Allocator = allocator;
 #if ENABLE_UNITY_COLLECTIONS_CHECKS
             m_Safety = CollectionHelper.CreateSafetyHandle(m_Allocator);
@@ -256,6 +258,7 @@ namespace Unity.NetCode
             PacketsCount = 0;
             SnapshotCount = 0;
             SnapshotTotalSizeInBits = 0;
+            IsDirty = false;
             for (int i = 0; i < PerGhostTypeStatsListRefRW.Length; i++)
             {
                 PerGhostTypeStatsListRefRW.ElementAt(i).ResetToDefault();
@@ -419,6 +422,8 @@ namespace Unity.NetCode
         internal ref UnsafeGhostStatsSnapshot MainStatsWrite => ref allGhostStatsParallelWrites.ElementAt(0); // access to write list should be safe because of NativeList, but accessing the internal elements won't be. Make sure each instance is accessed on the same thread
 
         internal UnsafeGhostStatsSnapshot UnsafeMainStatsRead; // should only be accessed on main thread
+        // Only the stats merged this frame, while UnsafeMainStatsRead accumulates the whole collection tick. Tick is invalid on frames without new stats.
+        internal UnsafeGhostStatsSnapshot UnsafeFrameStatsRead;
 
         static int MaxThreadCount
         {
@@ -437,6 +442,7 @@ namespace Unity.NetCode
         {
             allGhostStatsParallelWrites = new(MaxThreadCount, allocator);
             UnsafeMainStatsRead = new (initializeStatsSize, allocator);
+            UnsafeFrameStatsRead = new (initializeStatsSize, allocator);
         }
 
 
@@ -454,6 +460,21 @@ namespace Unity.NetCode
             return UnsafeMainStatsRead;
         }
 
+        internal UnsafeGhostStatsSnapshot GetFrameStatsReader()
+        {
+            UnsafeFrameStatsRead.CheckRead();
+            return UnsafeFrameStatsRead;
+        }
+
+        // Swapped rather than copied: writers fetch allGhostStatsParallelWrites every frame, and the old frame buffer is reset to become the new writer.
+        internal void SwapMainWriteWithFrameRead()
+        {
+            ref var mainWrite = ref allGhostStatsParallelWrites.ElementAt(0);
+            var frameRead = UnsafeFrameStatsRead;
+            UnsafeFrameStatsRead = mainWrite;
+            mainWrite = frameRead;
+        }
+
 #if UNITY_EDITOR || NETCODE_DEBUG
         internal unsafe void ResetWriter(int numLoadedPrefabs)
         {
@@ -464,10 +485,14 @@ namespace Unity.NetCode
                 ref var statsSnapshotWriter = ref allGhostStatsParallelWrites.ElementAt(i);
                 if (!statsSnapshotWriter.Initialized)
                     allGhostStatsParallelWrites[i] = new UnsafeGhostStatsSnapshot(numLoadedPrefabs, Allocator.Persistent);
-                else
+                // Slot 0 is always reset: GhostReceiveSystem writes it without setting IsDirty.
+                else if (i == 0 || statsSnapshotWriter.IsDirty || statsSnapshotWriter.PerGhostTypeStatsListRO.Length != numLoadedPrefabs)
                     statsSnapshotWriter.Reset(numLoadedPrefabs);
             }
             MainStatsWrite.Tick = NetworkTick.Invalid;
+            // Runs every frame, after the frame stats were swapped in. Only resize, since it is swapped in as MainStatsWrite.
+            if (UnsafeFrameStatsRead.PerGhostTypeStatsListRO.Length != numLoadedPrefabs)
+                UnsafeFrameStatsRead.Reset(numLoadedPrefabs);
         }
 #endif
 
@@ -496,6 +521,7 @@ namespace Unity.NetCode
 
             allGhostStatsParallelWrites.Dispose();
             UnsafeMainStatsRead.Dispose();
+            UnsafeFrameStatsRead.Dispose();
         }
     }
 
@@ -648,13 +674,13 @@ namespace Unity.NetCode
             }
         }
 
-        void UpdateSnapshotPacketCount(ref SystemState state, ref GhostStatsSnapshotSingleton snapshotStatsSingleton)
+        void UpdateSnapshotPacketCount(ref SystemState state, ref UnsafeGhostStatsSnapshot stats)
         {
             if (SystemAPI.TryGetSingleton(out NetworkStreamDriver networkStreamDriver))
             {
-                snapshotStatsSingleton.UnsafeMainStatsRead.PacketsCount = 0;
+                stats.PacketsCount = 0;
 
-                var totalSnapshotSize = snapshotStatsSingleton.UnsafeMainStatsRead.SnapshotTotalSizeInBits / 8f;
+                var totalSnapshotSize = stats.SnapshotTotalSizeInBits / 8f;
                 if (totalSnapshotSize == 0) return;
 
                 foreach (var networkStreamConnection in SystemAPI.Query<RefRO<NetworkStreamConnection>>())
@@ -681,7 +707,7 @@ namespace Unity.NetCode
                             payloadMaxSize = networkDriver.GetMaxSupportedMessageSize(connection) - headerSize;
                         }
 
-                        snapshotStatsSingleton.UnsafeMainStatsRead.PacketsCount += (uint)math.ceil(totalSnapshotSize / payloadMaxSize);
+                        stats.PacketsCount += (uint)math.ceil(totalSnapshotSize / payloadMaxSize);
 
                         break; // TODO we currently don't take into account snapshot size per connection, only globally. We assume the payload max size is the same for each connections and each non-IPC driver (which might not be the case in real life) currently, but would need to adapt to a per connection stats eventually. Breaking for now.
                     }
@@ -726,6 +752,8 @@ namespace Unity.NetCode
                 for (int worker = 1; worker < snapshotStatsSingleton.allGhostStatsParallelWrites.Length; worker++)
                 {
                     ref var currentWorkerWriteStats = ref snapshotStatsSingleton.allGhostStatsParallelWrites.ElementAt(worker);
+                    if (!currentWorkerWriteStats.IsDirty)
+                        continue;
                     mainStats.IncrementWith(currentWorkerWriteStats);
                     currentWorkerWriteStats.ResetToDefault();
                 }
@@ -733,10 +761,17 @@ namespace Unity.NetCode
                 // swap to read stats
                 snapshotStatsSingleton.UpdateDoubleBufferReadStats(collectionData, m_SnapshotTicks.Length, m_HasMonitor);
                 m_SnapshotTicks.Add(snapshotStatsSingleton.MainStatsWrite.Tick);
-                // reset main writer, those stats are saved in the reader now
+                snapshotStatsSingleton.SwapMainWriteWithFrameRead();
+                // reset main writer, those stats are saved in the readers now
                 snapshotStatsSingleton.MainStatsWrite.ResetToDefault();
             }
-            UpdateSnapshotPacketCount(ref state, ref snapshotStatsSingleton);
+            else
+            {
+                snapshotStatsSingleton.UnsafeFrameStatsRead.Tick = NetworkTick.Invalid;
+            }
+            UpdateSnapshotPacketCount(ref state, ref snapshotStatsSingleton.UnsafeMainStatsRead);
+            if (snapshotStatsSingleton.UnsafeFrameStatsRead.Tick.IsValid)
+                UpdateSnapshotPacketCount(ref state, ref snapshotStatsSingleton.UnsafeFrameStatsRead);
 
             if (m_PredictionErrorStatsData.Length > 0)
             {

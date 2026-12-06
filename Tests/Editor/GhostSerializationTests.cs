@@ -604,7 +604,6 @@ namespace Unity.NetCode.Tests
             }
         }
         [Test]
-        [DisableSingleWorldHostTest]
         public void EntityReferenceUnavailableGhostIsResolved()
         {
             using (var testWorld = new NetCodeTestWorld())
@@ -633,7 +632,7 @@ namespace Unity.NetCode.Tests
                     testWorld.Tick();
                 }
 
-                var con = testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ServerWorld);
+                var con = testWorld.TryGetSingletonEntity<NetworkStreamConnection>(testWorld.ServerWorld);
                 Assert.AreNotEqual(Entity.Null, con);
                 var serverConnectionId = testWorld.ServerWorld.EntityManager.GetComponentData<NetworkId>(con).Value;
 
@@ -742,7 +741,6 @@ namespace Unity.NetCode.Tests
         }
         [Test]
         [Category(NetcodeTestCategories.Foundational)]
-        [DisableSingleWorldHostTest]
         public void SnapshotAckMaskIsReportedCorrectlyByTheClient()
         {
             using (var testWorld = new NetCodeTestWorld())
@@ -812,14 +810,14 @@ namespace Unity.NetCode.Tests
                 //and the holes should match the expected bits.
                 //How to test this?
 
-                //If I receive multiple valid packet in the same frame (increasing ids), there is still an hole, because
+                //If I receive multiple valid packet in the same frame (increasing ids), there is still a hole, because
                 //only the last one is processed
                 //Current mask is 1111 1111 1111 1111 1111 1111 1111 1111  1111 1111 1111 1111  1111 1111 1111 1111
                 testWorld.TickServerWorld();
                 testWorld.TickServerWorld();
-                testWorld.TickClientWorld();
+                testWorld.TickClientWorld(clientOnly: true);
                 //client should now clobber the last snapshot and report the ack only for the last one.
-                //the mask will looks like:  1111 1111 1111 1111 1111 1111 1111 1111  1111 1111 1111 1111  1111 1111 1111 1101
+                //the mask will look like:  1111 1111 1111 1111 1111 1111 1111 1111  1111 1111 1111 1111  1111 1111 1111 1101
                 currentMask <<= 2;
                 currentMask |= 0x1;
                 var mask = testWorld.GetSingleton<NetworkSnapshotAck>(testWorld.ClientWorlds[0]).ReceivedSnapshotByLocalMask;
@@ -871,7 +869,6 @@ namespace Unity.NetCode.Tests
             }
         }
         [Test]
-        [DisableSingleWorldHostTest]
         public void GhostValuesAreSerializedWhenLargerThanMaxMessageSize()
         {
             using (var testWorld = new NetCodeTestWorld())
@@ -900,6 +897,8 @@ namespace Unity.NetCode.Tests
                 for (int i = 0; i < 64; ++i)
                     testWorld.Tick();
 
+                var clientNetworkId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value;
+
                 VerifyGhostValues(testWorld);
                 SetLargeGhostValues(testWorld, "b", testWorld.DriverMaxMessageSize * 2);
 
@@ -910,14 +909,13 @@ namespace Unity.NetCode.Tests
                 VerifyGhostValues(testWorld);
 
 #if NETCODE_DEBUG
-                LogAssert.Expect(LogType.Warning, new Regex(@"PERFORMANCE(.*)NID\[1\](.*)fit even one ghost"));
-                LogAssert.Expect(LogType.Warning, new Regex(@"PERFORMANCE(.*)NID\[1\](.*)fit even one ghost"));
+                LogAssert.Expect(LogType.Warning, new Regex(@$"PERFORMANCE(.*)NID\[{clientNetworkId}\](.*)fit even one ghost"));
+                LogAssert.Expect(LogType.Warning, new Regex(@$"PERFORMANCE(.*)NID\[{clientNetworkId}\](.*)fit even one ghost"));
 #endif
             }
         }
 
         [Test]
-        [DisableSingleWorldHostTest]
         public void TooSmall_SnapshotPacketSize_FailsGracefully_ViaMaxSnapshotSendAttempts([Values]bool useNetworkStreamSnapshotTargetSize)
         {
             using var testWorld = new NetCodeTestWorld();
@@ -941,7 +939,7 @@ namespace Unity.NetCode.Tests
             ghostSendSystemData.TempStreamInitialSize *= 32; // Prevents the other overflow error regarding temp stream size!
             if (useNetworkStreamSnapshotTargetSize)
             {
-                var ent = testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ServerWorld);
+                var ent = testWorld.TryGetSingletonEntity<NetworkStreamConnection>(testWorld.ServerWorld);
                 testWorld.ServerWorld.EntityManager.AddComponentData(ent, new NetworkStreamSnapshotTargetSize
                 {
                     Value = maxMessageSize,
@@ -955,11 +953,12 @@ namespace Unity.NetCode.Tests
             testWorld.Tick();
             testWorld.Tick();
             testWorld.Tick();
+            var clientId = testWorld.GetSingleton<NetworkId>(testWorld.ClientWorlds[0]).Value;
 #if NETCODE_DEBUG // These warnings only appear when NETCODE_DEBUG is defined, but the fatal error makes it through.
             for(int i = 0; i < GhostSystemConstants.MaxSnapshotSendAttempts - 1; i++)
-                LogAssert.Expect(LogType.Warning, new Regex(@"PERFORMANCE(.*)NID\[1\](.*)fit even one ghost"));
+                LogAssert.Expect(LogType.Warning, new Regex(@$"PERFORMANCE(.*)NID\[{clientId}\](.*)fit even one ghost"));
 #endif
-            LogAssert.Expect(LogType.Error, new Regex(@$"FATAL(.*){nameof(GhostSystemConstants.MaxSnapshotSendAttempts)}(.*)NID\[1\]"));
+            LogAssert.Expect(LogType.Error, new Regex(@$"FATAL(.*){nameof(GhostSystemConstants.MaxSnapshotSendAttempts)}(.*)NID\[{clientId}\]"));
         }
 
 #if NETCODE_SNAPSHOT_HISTORY_SIZE_6

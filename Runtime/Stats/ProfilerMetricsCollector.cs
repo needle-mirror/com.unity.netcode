@@ -35,6 +35,10 @@ namespace Unity.NetCode
         internal ProfilerCounterValue<uint> ClientGhostSnapshotCounter;
         internal ProfilerCounterValue<float> JitterCounter;
         internal ProfilerCounterValue<float> RttCounter;
+
+        // World configuration flags
+        internal byte IsHostMode; // 1 if world has both client and server flags, 0 otherwise
+        internal byte HasConnectedClients; // 1 if there are connected clients with NetworkStreamInGame, 0 otherwise
     }
 
     /// <summary>
@@ -68,12 +72,20 @@ namespace Unity.NetCode
         bool m_WaitForConnection;
         // Flag to know if we need to clean up the profiler metrics.
         bool m_IsCleanedUp = true;
-        // Flag to track last processed client tick. Not required on server.
+        // Flag to track last processed client tick.
         NetworkTick m_LastClientTick;
+        // Flag to track last processed server tick.
+        NetworkTick m_LastServerTick;
+        // Flag to track if we've emitted session metadata.
+        bool m_SessionMetadataEmitted;
+        // Entity query to get client count.
+        EntityQuery m_ConnectedClientsQuery;
 
         void Initialize()
         {
             m_IsCleanedUp = false;
+
+            m_ConnectedClientsQuery = SystemAPI.QueryBuilder().WithAll<NetworkStreamConnection>().Build();
 
             if (!SystemAPI.TryGetSingletonEntity<ProfilerMetrics>(out var profilerMetricsSingleton))
                 profilerMetricsSingleton = EntityManager.CreateSingleton<ProfilerMetrics>("ProfilerMetrics");
@@ -91,15 +103,15 @@ namespace Unity.NetCode
 
             if (World.IsServer())
             {
-                profilerMetrics.ServerGhostInstancesCounter = new ProfilerCounterValue<uint>(ProfilerCategory.Network, ProfilerMetricsConstants.GhostInstancesCounterNameServer, ProfilerMarkerDataUnit.Count, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
-                profilerMetrics.ServerGhostSnapshotCounter = new ProfilerCounterValue<uint>(ProfilerCategory.Network, ProfilerMetricsConstants.GhostSnapshotsCounterNameServer, ProfilerMarkerDataUnit.Bytes, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
+                profilerMetrics.ServerGhostInstancesCounter = new ProfilerCounterValue<uint>(ProfilerMetricsConstants.ServerCategory, ProfilerMetricsConstants.GhostInstancesCounterNameServer, ProfilerMarkerDataUnit.Count, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
+                profilerMetrics.ServerGhostSnapshotCounter = new ProfilerCounterValue<uint>(ProfilerMetricsConstants.ServerCategory, ProfilerMetricsConstants.GhostSnapshotsCounterNameServer, ProfilerMarkerDataUnit.Bytes, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
             }
             else
             {
-                profilerMetrics.ClientGhostInstancesCounter = new ProfilerCounterValue<uint>(ProfilerCategory.Network, ProfilerMetricsConstants.GhostInstancesCounterNameClient, ProfilerMarkerDataUnit.Count, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
-                profilerMetrics.ClientGhostSnapshotCounter = new ProfilerCounterValue<uint>(ProfilerCategory.Network, ProfilerMetricsConstants.GhostSnapshotsCounterNameClient, ProfilerMarkerDataUnit.Bytes, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
-                profilerMetrics.JitterCounter = new ProfilerCounterValue<float>(ProfilerCategory.Network, ProfilerMetricsConstants.JitterCounterName, ProfilerMarkerDataUnit.TimeNanoseconds);
-                profilerMetrics.RttCounter = new ProfilerCounterValue<float>(ProfilerCategory.Network, ProfilerMetricsConstants.RTTCounterName, ProfilerMarkerDataUnit.TimeNanoseconds);
+                profilerMetrics.ClientGhostInstancesCounter = new ProfilerCounterValue<uint>(ProfilerMetricsConstants.ClientCategory, ProfilerMetricsConstants.GhostInstancesCounterNameClient, ProfilerMarkerDataUnit.Count, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
+                profilerMetrics.ClientGhostSnapshotCounter = new ProfilerCounterValue<uint>(ProfilerMetricsConstants.ClientCategory, ProfilerMetricsConstants.GhostSnapshotsCounterNameClient, ProfilerMarkerDataUnit.Bytes, ProfilerCounterOptions.FlushOnEndOfFrame | ProfilerCounterOptions.ResetToZeroOnFlush);
+                profilerMetrics.JitterCounter = new ProfilerCounterValue<float>(ProfilerMetricsConstants.ClientCategory, ProfilerMetricsConstants.JitterCounterName, ProfilerMarkerDataUnit.TimeNanoseconds);
+                profilerMetrics.RttCounter = new ProfilerCounterValue<float>(ProfilerMetricsConstants.ClientCategory, ProfilerMetricsConstants.RTTCounterName, ProfilerMarkerDataUnit.TimeNanoseconds);
             }
 
             EntityManager.AddComponentData(profilerMetricsSingleton, profilerMetrics);
@@ -113,10 +125,10 @@ namespace Unity.NetCode
             {
                 // In this case there was already a GhostMetricsMonitor singleton created by the user.
                 // We will notify the user that their GhostMetricsMonitor will be destroyed and that they need to
-                // recreate it when the profiler is disabled.
+                // recreate it when the profiler or the module is disabled.
                 Debug.LogWarning("A GhostMetricsMonitor singleton already exists in the world.\n " +
                     "This will be destroyed and recreated by the ProfilerMetricsCollector system.\n " +
-                    "Please recreate your GhostMetricsMonitor after disabling the profiler.");
+                    "Please recreate your GhostMetricsMonitor after disabling the profiler or the Netcode Profiler module.");
 
                 EntityManager.DestroyEntity(singletonEntity);
                 CreateGhostMetricsMonitorSingleton();
@@ -134,9 +146,10 @@ namespace Unity.NetCode
 
         protected override void OnUpdate()
         {
-            if (!Profiler.enabled)
+            var category = World.IsServer() ? ProfilerMetricsConstants.ServerCategory : ProfilerMetricsConstants.ClientCategory;
+            if (!Profiler.enabled || !Profiler.IsCategoryEnabled(category))
             {
-                // We have no way to get notified when the profiler is disabled, so we clean up the metrics once and set a flag.
+                // We have no way to get notified when the profiler or the module is disabled, so we clean up the metrics once and set a flag.
                 Cleanup();
                 return;
             }
@@ -144,26 +157,22 @@ namespace Unity.NetCode
             if (!m_MetricsCollectionEnabled)
                 Initialize();
 
-            // This also checks for NetworkStreamInGame, so it's important to call it before we potentially early-out
-            // due to empty stats.
             SetUncompressedSizesPerType();
 
-            var ghostStatsSnapshot = SystemAPI.GetSingleton<GhostStatsSnapshotSingleton>().GetAsyncStatsReader();
-            var ghostTypeStats = ghostStatsSnapshot.PerGhostTypeStatsListRO;
+            var ghostStatsSnapshot = SystemAPI.GetSingleton<GhostStatsSnapshotSingleton>().GetFrameStatsReader();
             var profilerMetrics = SystemAPI.GetSingleton<ProfilerMetrics>();
-            if (!ghostStatsSnapshot.Tick.IsValid) return;
-            var hasSnapshotStats = ghostTypeStats.IsCreated && ghostTypeStats.Length > 0;
-            if (!hasSnapshotStats) return;
-
-            var ghostMetrics = SystemAPI.GetSingletonBuffer<GhostMetrics>();
-            var hasGhostMetrics = ghostMetrics.IsCreated && ghostMetrics.Length > 0;
-            if (!hasGhostMetrics) return;
-
             UpdateProfilerMetricsAndCounters(ghostStatsSnapshot, ref profilerMetrics);
 
             SystemAPI.SetSingleton(profilerMetrics);
 
 #if ENABLE_PROFILER
+            // Emit session metadata once per capture session
+            if (!m_SessionMetadataEmitted)
+            {
+                EmitSessionMetadata();
+                m_SessionMetadataEmitted = true;
+            }
+
             // Serialize component stats.
             var serializedGhostStatsSnapshot = ghostStatsSnapshot.ToBlittableData(Allocator.Temp);
 
@@ -224,14 +233,25 @@ namespace Unity.NetCode
             // Update Graph Counters
             if (World.IsServer())
             {
-                profilerMetrics.TotalSizeSentByServerInBits += ghostStatsSnapshot.SnapshotTotalSizeInBits;
-                profilerMetrics.TotalSnapshotCountSentByServer += ghostStatsSnapshot.SnapshotCount;
-                profilerMetrics.ServerGhostInstancesCounter.Value = instancesCount;
-                profilerMetrics.ServerGhostSnapshotCounter.Value = ghostStatsSnapshot.SnapshotTotalSizeInBits >> 3; // Convert to bytes;
+                if (ghostStatsSnapshot.Tick.IsValid && m_LastServerTick != ghostStatsSnapshot.Tick)
+                {
+                    m_LastServerTick = ghostStatsSnapshot.Tick;
+
+                    profilerMetrics.TotalSizeSentByServerInBits += ghostStatsSnapshot.SnapshotTotalSizeInBits;
+                    profilerMetrics.TotalSnapshotCountSentByServer += ghostStatsSnapshot.SnapshotCount;
+
+                    profilerMetrics.ServerGhostInstancesCounter.Value = instancesCount;
+                    profilerMetrics.ServerGhostSnapshotCounter.Value = ghostStatsSnapshot.SnapshotTotalSizeInBits >> 3; // Convert to bytes
+                }
+                else
+                {
+                    profilerMetrics.ServerGhostInstancesCounter.Value = 0;
+                    profilerMetrics.ServerGhostSnapshotCounter.Value = 0;
+                }
             }
             else
             {
-                if (m_LastClientTick != ghostStatsSnapshot.Tick)
+                if (ghostStatsSnapshot.Tick.IsValid && m_LastClientTick != ghostStatsSnapshot.Tick)
                 {
                     m_LastClientTick = ghostStatsSnapshot.Tick;
 
@@ -252,6 +272,19 @@ namespace Unity.NetCode
                 profilerMetrics.JitterCounter.Value = networkMetrics.Jitter * 1_000_000f;
                 profilerMetrics.RttCounter.Value = networkMetrics.Rtt * 1_000_000f;
             }
+
+            // Host mode and connected clients info
+            profilerMetrics.IsHostMode = (byte)(World.IsHost() ? 1 : 0);
+            profilerMetrics.HasConnectedClients = (byte)(m_ConnectedClientsQuery.CalculateEntityCount() > 0 ? 1 : 0);
+        }
+
+        [Conditional("ENABLE_PROFILER")]
+        void EmitSessionMetadata()
+        {
+            var guid = World.IsServer() ? ProfilerMetricsConstants.ServerGuid : ProfilerMetricsConstants.ClientGuid;
+            var worldName = new FixedString128Bytes();
+            worldName.Append(World.Name);
+            Profiler.EmitSessionMetaData(guid, ProfilerMetricsConstants.WorldNameTag, new[] { worldName });
         }
 
         [Conditional("ENABLE_PROFILER")]
@@ -293,6 +326,7 @@ namespace Unity.NetCode
             DestroySingletonEntity<GhostMetricsMonitor>();
 
             m_MetricsCollectionEnabled = false;
+            m_SessionMetadataEmitted = false;
             m_IsCleanedUp = true;
         }
 

@@ -1,6 +1,7 @@
 #if UNITY_EDITOR || NETCODE_DEBUG
 
 using System;
+using Unity.Profiling;
 
 namespace Unity.NetCode
 {
@@ -8,6 +9,10 @@ namespace Unity.NetCode
     {
         internal static readonly Guid ServerGuid = new("bb2f5e1e-84f3-49e8-95db-d3cf7050f234");
         internal static readonly Guid ClientGuid = new("15b7eaa7-0e58-4121-8833-aeddeaf751a0");
+
+        // The Profiler modules must chart counters in these categories, since their active state gates collection.
+        internal static readonly ProfilerCategory ServerCategory = new("Netcode for Entities (Server)");
+        internal static readonly ProfilerCategory ClientCategory = new("Netcode for Entities (Client)");
 
         internal const string GhostInstancesCounterNameServer = "Ghost Instances (Server)";
         internal const string GhostInstancesCounterNameClient = "Ghost Instances (Client)";
@@ -31,6 +36,7 @@ namespace Unity.NetCode
         internal const int SnapshotTickTag = 12;
         internal const int ServerTickTag = 13;
         internal const int InterpolationTickTag = 14;
+        internal const int WorldNameTag = 15;
     }
 }
 #endif

@@ -123,7 +123,7 @@ namespace Unity.NetCode.Tests
             void DisposeServerWorld(World serverWorld);
             void TickNoAwait(float dt, bool skipSanityCheck = false);
             Task TickAsync(float dt, NetcodeAwaitable waitInstruction = null, bool skipSanityCheck = false);
-            void TickClientWorld(float dt);
+            void TickClientWorld(float dt, bool clientOnly);
             void TickServerWorld(float dt);
             void RemoveWorldFromUpdateList(World world);
             World DefaultWorld { get; }
@@ -841,9 +841,9 @@ namespace Unity.NetCode.Tests
 
         // This is close to the same as the Tick method, but only ticks the client world
         // This is useful if a test needs to do partial ticks without ticking the server, or to get very specific timings between server and client
-        public void TickClientWorld(float dt = k_defaultDT)
+        public void TickClientWorld(float dt = k_defaultDT, bool clientOnly = true)
         {
-            m_WorldStrategy.TickClientWorld(dt);
+            m_WorldStrategy.TickClientWorld(dt, clientOnly);
         }
 #endif
 

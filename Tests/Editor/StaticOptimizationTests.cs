@@ -287,7 +287,6 @@ namespace Unity.NetCode.Tests
         }
 
         [Test]
-        [DisableSingleWorldHostTest]
         public void StaticGhosts_AreResent_AfterRelevancyChanges([Values]NetCodeTestLatencyProfile latencyProfile)
         {
             using (var testWorld = new NetCodeTestWorld())
@@ -302,7 +301,7 @@ namespace Unity.NetCode.Tests
                 var serverEntities = serverQuery.ToEntityArray(Allocator.Temp);
                 Assert.AreEqual(16, serverEntities.Length);
                 ghostId = testWorld.ServerWorld.EntityManager.GetComponentData<GhostInstance>(serverEntities[0]).ghostId;
-                var con = testWorld.TryGetSingletonEntity<NetworkId>(testWorld.ServerWorld);
+                var con = testWorld.TryGetSingletonEntity<NetworkStreamConnection>(testWorld.ServerWorld);
                 Assert.AreNotEqual(Entity.Null, con);
                 var connectionId = testWorld.ServerWorld.EntityManager.GetComponentData<NetworkId>(con).Value;
 

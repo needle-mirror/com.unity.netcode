@@ -910,7 +910,6 @@ namespace Unity.NetCode.Tests
 
         [Test(Description = "The test verify that predicted spawned ghost instantiated inside in the prediction loop" +
                             "don't mispredict and rewind correctly")]
-        [DisableSingleWorldHostTest]
         public void PredictSpawnGhost_InsidePrediction_AlwaysRollbackCorrectly([Values]PredictedSpawnRollbackOptions rollback,
             [Values]KeepHistoryBufferOptions keepHistoryBufferOnStructuralChanges)
         {

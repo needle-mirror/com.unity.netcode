@@ -15,7 +15,9 @@ To use the client and server Profiler modules, your project must meet the follow
 
 ## Usage
 
-You can access the Profiler modules from the Unity Profiler window (**Window** > **Analysis** > **Profiler**) or from the multiplayer menu (**Window** > **Multiplayer** > **Network Profiler**). The **Client World** and **Server World** modules can be toggled from the **Profiler Modules** dropdown menu and are not enabled by default. Press the **Record** button to begin capturing data during a play session.
+You can access the Profiler modules from the Unity Profiler window (**Window** > **Analysis** > **Profiler**) or from the multiplayer menu (**Window** > **Multiplayer** > **Network Profiler**). The **Client World** and **Server World** modules can be toggled from the **Profiler Modules** dropdown menu. Press the **Record** button to begin capturing data during a play session.
+
+Netcode for Entities only collects Profiler data for a world while the matching module is active. Collecting this data adds CPU cost that grows with the number of ghost types. When you profile something other than netcode, deactivate the **Client World** and **Server World** modules to avoid this cost.
 
 The Netcode Profiler data is organized into three tabs:
 

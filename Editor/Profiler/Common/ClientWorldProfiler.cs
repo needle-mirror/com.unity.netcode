@@ -1,6 +1,5 @@
 using Unity.Profiling.Editor;
 using System;
-using Unity.Profiling;
 
 namespace Unity.NetCode.Editor
 {
@@ -14,10 +13,10 @@ namespace Unity.NetCode.Editor
         public ClientWorldProfiler()
             : base(new[]
             {
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostSnapshotsCounterNameClient, ProfilerCategory.Network),
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostInstancesCounterNameClient, ProfilerCategory.Network),
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.JitterCounterName, ProfilerCategory.Network),
-                new ProfilerCounterDescriptor(ProfilerMetricsConstants.RTTCounterName, ProfilerCategory.Network),
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostSnapshotsCounterNameClient, ProfilerMetricsConstants.ClientCategory),
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.GhostInstancesCounterNameClient, ProfilerMetricsConstants.ClientCategory),
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.JitterCounterName, ProfilerMetricsConstants.ClientCategory),
+                new ProfilerCounterDescriptor(ProfilerMetricsConstants.RTTCounterName, ProfilerMetricsConstants.ClientCategory),
             }, ProfilerModuleChartType.Line) { } // TODO: Make it a bar chart once it's available
 
         public override ProfilerModuleViewController CreateDetailsViewController()
